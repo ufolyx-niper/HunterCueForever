@@ -448,7 +448,7 @@ function ns.ResetTargets(hard)
     ns.targetScan=nil
     if hard~=false then ns.targetEstimate=ns.TargetEstimator and ns.TargetEstimator.New() or nil end
 end
-local function TargetScan(probes)
+local function TargetScan(probes,checkIsolation)
     local result={count=0,unknown=0,calls=0,reason="未确认当前目标的姓名板"}
     local plates=Call(C_NamePlate and C_NamePlate.GetNamePlates)
     if type(plates)~="table" then result.reason="姓名板列表不可读";return result end
@@ -540,6 +540,15 @@ local function TargetScan(probes)
             result.partial=true;result.unknown=result.unknown+#pending-i;break
         end
     end
+    if checkIsolation and result.count==1 and not result.partial and result.unknown==0
+        and Call((C_CVar and C_CVar.GetCVarBool) or GetCVarBool,"nameplateShowEnemies")==true then
+        result.isolated=true
+        for _,unit in ipairs(units) do
+            if unit~=anchor and Call(UnitIsDeadOrGhost,unit)~=true and Call(UnitCanAttack,"player",unit)~=false then
+                result.isolated=false;break
+            end
+        end
+    end
     return result
 end
 function ns.EffectiveTargets(s)
@@ -559,14 +568,16 @@ function ns.EffectiveTargets(s)
     local probes={};local ranged=ns.known.arcane or ns.known.auto
     if ranged then probes[#probes+1]=ranged end
     for _,key in ipairs({"raptor","mongoose","strider"}) do if ns.known[key] then probes[#probes+1]=ns.known[key] end end
-    local key=table.concat(probes,":");local c=ns.targetScan
+    local checkIsolation=s.spec=="sv" and s.weave=="aggressive"
+    local key=table.concat(probes,":")..(checkIsolation and ":isolated" or "");local c=ns.targetScan
     if not c or c.key~=key or s.now<c.at or s.now-c.at>=.5 then
-        c=TargetScan(probes);c.at=s.now;c.key=key;ns.targetScan=c
+        c=TargetScan(probes,checkIsolation);c.at=s.now;c.key=key;ns.targetScan=c
         if c.valid then
-            c.effective=T.Observe(ns.targetEstimate,s.now,c.count)
-            if c.count>=3 and c.effective<(c.count>=6 and 6 or 3) then c.reason="等待连续确认" end
+            c.effective,c.targetIsolated=T.Observe(ns.targetEstimate,s.now,c.count,c.isolated)
+            if c.effective<T.Category(c.count) then c.reason="等待连续确认" end
         else ns.targetEstimate=T.New();c.effective=1 end
     end
+    s.targetIsolated=c.targetIsolated==true
     ns.targetStatus=c
     return c.effective
 end

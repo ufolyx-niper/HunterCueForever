@@ -32,9 +32,20 @@ function ns.HawkCoverage(s,at)
     end
     return count==2,earliest,count -- diagnostics only, never cadence eligibility
 end
+local multiOnly={"multi"}
+local multiFirst={"multi","volley"}
+local volleyFirst={"volley","multi"}
+local function GroupOrder(s)
+    if s.targets<2 then return nil end
+    if s.targets==2 or (s.spec=="bm" and s.targets==3) then return multiOnly end
+    if s.targets>=6 and s.spec~="mm" and s.spec~="bm" then return volleyFirst end
+    return multiFirst
+end
 local function Core(s)
-    if s.targets>=6 and s.spells.volley then return "volley" end
-    if s.targets>=3 and s.spells.multi then return "multi" end
+    local order=GroupOrder(s)
+    if order then
+        for _,key in ipairs(order) do if s.spells[key] then return key end end
+    end
     if s.spec=="bm" and s.spells.hawk then return s.hawkPhase==2 and "arcane" or "hawk" end
     if s.spec=="sv" and s.weave~="aggressive" and s.spells.aimed then return "aimed" end
     return "arcane"
@@ -67,7 +78,9 @@ function ns.PolicyAllows(s,k,waiting)
     end
     local conserve=s.mode=="conserve";local floor=0
     if k=="multi" or k=="volley" then
-        if s.targets<3 then return false end
+        local order=GroupOrder(s)
+        local filler=k=="multi" and s.targets==1 and s.targetIsolated==true and s.spec=="sv" and s.weave=="aggressive"
+        if not filler and not (order and (order[1]==k or order[2]==k)) then return false end
         floor=conserve and 25 or 0
     elseif k=="hawk" then
         if s.spec~="bm" then return false end
@@ -105,6 +118,14 @@ function ns.ChoiceValid(s,k,waiting)
     if s.scanBlocked or not s.target or s.casting or not k or not Ready(s,k,waiting) then return false end
     if waiting and not ns.ActionTime(s,k,true) then return false end
     return ns.PolicyAllows(s,k,waiting)
+end
+function ns.GroupPriority(s,key)
+    local order=GroupOrder(s)
+    if order then
+        if key==order[1] then return 1 end
+        if key==order[2] and key then return 2 end
+    end
+    return 3
 end
 function ns.BurstReady(s)
     local ready={}
@@ -157,8 +178,8 @@ function ns.Decide(s)
             out.move="自动射击已出手 · 可进近战打一轮"
         end
     end
-    if s.targets>=3 then
-        local order=s.targets>=6 and {"volley","multi"} or {"multi","volley"}
+    local order=GroupOrder(s)
+    if order then
         for _,k in ipairs(order) do if Pick(k,"群体优先 · 注意控场目标") then return out end end
     end
     if s.spec=="bm" then

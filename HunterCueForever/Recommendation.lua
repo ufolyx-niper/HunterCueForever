@@ -18,14 +18,16 @@ local function Copy(out)
 end
 local function Context(s)
     return table.concat({s.generation or 0,s.spec or "",s.mode or "",s.targets or 1,
-        s.weave or "",s.traps and "1" or "0"},"|")
+        s.weave or "",s.targetIsolated and "1" or "0",s.traps and "1" or "0"},"|")
 end
 local function Valid(s,item,waiting)
     return item and s.spells[item.key] and s.spells[item.key].id==item.id and ns.ChoiceValid(s,item.key,waiting)
 end
 local function CorePreempts(s,item,out)
     if not item or out.key==item.key or not ns.ChoiceValid(s,out.key,false) then return false end
-    return (s.spec=="bm" and item.key=="aimed" and (out.key=="hawk" or out.key=="arcane"))
+    return ns.GroupPriority(s,out.key)<ns.GroupPriority(s,item.key)
+        or (s.spec=="sv" and s.targets==1 and item.key=="multi" and out.key=="arcane")
+        or (s.spec=="bm" and item.key=="aimed" and (out.key=="hawk" or out.key=="arcane"))
         or (s.spec=="mm" and item.key=="aimed" and out.key=="arcane")
         or (s.spec=="mm" and item.key=="sniper" and (out.key=="aimed" or out.key=="arcane"))
 end
