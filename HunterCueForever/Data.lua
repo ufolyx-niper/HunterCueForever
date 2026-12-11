@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "1.12.0"
+ns.version = "1.12.1"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -35,7 +35,7 @@ ns.defaults = {spec="auto", mode="balanced", targets=0, cooldowns=true,
     burstX=-24,burstY=-136,burstDirection="right",groupLayoutVersion=0,burstGlow=true,stingGlow=true,
     visibility="target",layoutVersion=2,displayVersion=2,
     stableRecommendations=true,burstRacial=true,burstRapid=true,burstWrath=true,
-    markReminder="priority",markInCombat=false,
+    markReminder="priority",markInCombat=true,
     stingEnabled=true,stingIdle=false,stingX=140,stingY=-100,stingSize=44,
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}
 ns.optionBounds={mainSize={24,160},burstSize={12,96},burstSpacing={0,40},rowGap={0,80},x={-4000,4000},y={-4000,4000}}
@@ -69,6 +69,11 @@ function ns.Settings(raw)
         or (out.targets~=0 and out.targets~=1 and out.targets~=3 and out.targets~=6) then out.targets=1 end
     if out.weave~="normal" and out.weave~="aggressive" then out.weave="normal" end
     if out.markReminder~="off" and out.markReminder~="priority" and out.markReminder~="all" then out.markReminder="priority" end
+    -- Old priority profiles saved false even when the option had never been touched.
+    if raw.markCombatDefaultApplied~=true then
+        out.markInCombat=out.markReminder=="priority" or raw.markInCombat==true
+    end
+    out.markCombatDefaultApplied=true
     if out.trackingSide~="left" then out.trackingSide="right" end
     if out.burstDirection~="left" and out.burstDirection~="right" then out.burstDirection="right" end
     out.groupLayoutVersion=raw.groupLayoutVersion==1 and 1 or 0
