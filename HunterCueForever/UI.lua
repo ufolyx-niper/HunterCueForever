@@ -100,7 +100,7 @@ local function Render()
     if caption and lastOutput.stop and not preview then caption="停步"..caption
     elseif caption and wait and not lastOutput.waitRemaining then caption="待·"..caption end
     if not key and lastState.target and lastState.playerAlive then
-        caption=lastState.casting and "施法中" or lastState.scanBlocked and "确认中"
+        caption=lastOutput.tooLate and "即将结束" or lastState.casting and "施法中" or lastState.scanBlocked and "确认中"
             or lastState.ranged==false and "调距离" or lastState.moving and "移动中" or "等待"
     end
     local compact=(preview or not lastOutput.stop) and ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or wait)
@@ -119,7 +119,7 @@ local function Render()
         ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
         local showDigits=(preview or lastOutput.wait) and not (not preview and lastOutput.stop and ns.db.cueLabels and ns.db.mainSize<44) and ns.db.previewNumbers and type(seconds)=="number" and seconds>0
         if showDigits then
-            ns.waitDigits:SetText((lastOutput.estimated and "~" or "")..math.ceil(seconds))
+            ns.waitDigits:SetText((lastOutput.estimated and "~" or "")..(lastOutput.comparison and seconds<1 and string.format("%.1f",math.ceil(seconds*10)/10) or math.ceil(seconds)))
             if ns.waitDigits.hcfSize~=ns.db.previewFontSize then
                 local path,_,flags=ns.waitDigits:GetFont()
                 if path then ns.waitDigits:SetFont(path,ns.db.previewFontSize,flags);ns.waitDigits.hcfSize=ns.db.previewFontSize end

@@ -191,10 +191,11 @@ local function BuildCanvas(parent)
     Slider("markLead","提前提醒秒数（0 关闭到期预警）",170,0,15,1)
     Text(content,"印记位于爆发栏末端，关闭爆发提醒后仍可显示。\n缺印记  当前目标没有印记。灰色表示暂时无法确认可施放。\n将到期  本人或队友的印记即将结束。\n未确认  无法读取目标减益，请核对目标。",16,236,520,12,92)
 
-    Page("循环",402)
+    Page("循环",416)
     Text(content,"射击",16,6,520,16)
     Check("mmSniper","允许推荐狙击，移动时优先可用的瞬发射击",42)
-    Text(content,"射击专精随技能状态更新。移动时灰色「停步」表示可找空档站定施放。\n省蓝模式跳过瞄准。群体技能优先级取决于目标数量。",16,80,520,12,52)
+    Check("shotPlanning","比较单体后续伤害，必要时等待下一招",78)
+    Text(content,"灰色停步提示可找空档站定施放。关闭比较后按就绪顺序推荐。",16,111,520,12)
     Text(content,"兽王与生存",16,146,520,16)
     Check("stableRecommendations","公共冷却期间保留仍可用的推荐",184)
     Choice("weave","生存穿插方式",222)
@@ -274,7 +275,7 @@ local function BuildCanvas(parent)
         v.refreshing=true
         c.runeHealth:SetValue(ns.db.runeHealth);c.runeHealthLabel:SetText(ns.db.runeHealth.."%")
         c.markLead:SetValue(ns.db.markLead);c.markLeadLabel:SetText(ns.db.markLead.." 秒")
-        for _,k in ipairs({"manaPotion","manaRune","cueLabels","markGlow","enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
+        for _,k in ipairs({"shotPlanning","manaPotion","manaRune","cueLabels","markGlow","enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
         for k in pairs(enums) do c[k]:SetText(labels[ns.db[k]]) end
         for _,k in ipairs({"manaSize","manaGap","mainSize","burstSize","burstSpacing","stingSize","previewFontSize","trackingSize"}) do c[k]:SetValue(ns.db[k]);c[k.."Label"]:SetText(ns.db[k].." px") end
         c.x:SetText(string.format("%.1f",ns.db.x));c.y:SetText(string.format("%.1f",ns.db.y))

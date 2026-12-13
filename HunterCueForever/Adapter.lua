@@ -72,7 +72,9 @@ end
 function ns.SaveHawks()
     if ns.hawkState then HunterCueHawkState=ns.HawkTracker.Export(ns.hawkState,Now(),Num(Call(GetServerTime))) end
 end
+local shotTimes,lifeSample={},nil
 function ns.ResetTracking(full)
+    shotTimes={};lifeSample=nil
     ns.ResetStingRetry()
     ns.usableHistory={}
     ns.cooldownCache={};ns.fences={};ns.pending={};ns.inferred={};ns.attempts={}
@@ -214,6 +216,8 @@ local estimatedGCD
 local timedShots={arcane=true,aimed=true,multi=true,sniper=true,hawk=true}
 local function RecordShotTimer(key,id,now)
     if not timedShots[key] then return end
+    if key=="arcane" or key=="aimed" or key=="sniper" then shotTimes[key]=now end
+    if key=="multi" then shotTimes.aimed=nil end
     local base,gcd=Pair(GetSpellBaseCooldown,id)
     base=Num(base);gcd=Num(gcd)
     if base and base>0 and base<=60000 then
@@ -247,7 +251,7 @@ local function Availability(key,id,gcd,now)
             gcdOnly=cache and cache.id==id and now-cache.stamp<=2 and cache.gcd==true or false
         end
     end
-    local facts={ownDuration=object,syncing=ns.fences[key]~=nil and now<ns.fences[key]}
+    local facts={observedCD=cd.active and not gcdOnly and cd.rate==1 and cd.duration or nil,ownDuration=object,syncing=ns.fences[key]~=nil and now<ns.fences[key]}
     if zero==true then remaining=0;gcdOnly=gcd.active==true;facts.ownClear=true;facts.ownActive=false
     elseif zero==false then
         facts.ownClear=false;facts.ownActive=true
@@ -592,7 +596,7 @@ end
 -- of the rotation profile, since MM and BM hunters can purchase Survival talents.
 local trackingSpells={[1]=1494,[2]=19879,[3]=19878,[4]=19880,[5]=19882,[6]=19884,[7]=19883}
 local trackingCache={}
-local function ImprovedTracking()
+local function TalentConfig()
     local spec=C_SpecializationInfo
     local config
     if spec and spec.GetActiveSpecGroup and spec.GetCombatConfigIDForSpecGroup then
@@ -605,6 +609,10 @@ local function ImprovedTracking()
     end
     if config==nil then config=Call(C_ClassTalents and C_ClassTalents.GetActiveConfigID) end
     if not Num(config) or config<=0 then return false end
+    return config
+end
+local function ImprovedTracking()
+    local config=TalentConfig();if not config then return false end
     local node=Call(C_Traits and C_Traits.GetNodeInfo,config,104996)
     local rank=Num(Field(node,"activeRank"))
     return Field(node,"ID")==104996 and Field(Field(node,"activeEntry"),"entryID")==129660
@@ -673,6 +681,88 @@ function ns.TrackingIcon(s)
 end
 local trackingTalentEvents={PLAYER_ENTERING_WORLD=true,PLAYER_TALENT_UPDATE=true,ACTIVE_TALENT_GROUP_CHANGED=true,
     CHARACTER_POINTS_CHANGED=true,SPELLS_CHANGED=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_LIST_UPDATED=true}
+-- The first rank spell is 19454. Never infer talent ranks from cast gaps.
+local function ArcaneCycle(p)
+    local observed=p and p.observedCD
+    if observed and observed>=4.5 and observed<=6 then return observed end
+    local config=TalentConfig();if not config then return end
+    local node=Call(C_Traits and C_Traits.GetNodeInfo,config,105006)
+    local rank=Num(Field(node,"activeRank"))
+    if Field(node,"ID")==105006 and rank and rank>=0 and rank<=5 and rank==math.floor(rank)
+        and (rank==0 or Field(Field(node,"activeEntry"),"entryID")==129670) then return 6-.3*rank end
+end
+-- Only readable target HP. Never sample a rendered opacity or a secret value.
+local function Lifetime(s)
+    local hp=Num(Call(UnitHealth,"target"));local top=Num(Call(UnitHealthMax,"target"))
+    local now=s.now
+    if not hp or not top or top<=0 or hp<=0 or hp>top or not s.inCombat then lifeSample=nil;return end
+    local a=lifeSample
+    if not a or a.gen~=s.generation or a.max~=top or hp>a.last or now-a.at>8 or now<a.at then
+        a={gen=s.generation,max=top,at=now,hp=hp,last=hp,hits=0};lifeSample=a
+    end
+    if hp<a.last then a.last=hp;a.hits=a.hits+1;a.hitAt=now end
+    if a.hits>=3 and now-a.at>=2 and now-a.hitAt<1.5 then
+        local life=hp*(now-a.at)/(a.hp-hp)
+        if life<30 then return life end
+    end
+end
+local function HasteEnd(now)
+    local earliest
+    for _,id in ipairs({3045,6150,26297,20554}) do
+        local aura=Call(C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID,id)
+        local expires=Num(Field(aura,"expirationTime"))
+        if expires and expires>now then earliest=math.min(earliest or expires,expires) end
+    end
+    return earliest
+end
+-- Relative damage proxies, not expected combat numbers. Adjust the sample
+-- ratios for readable RAP using the normalized ranged AP term (2.8 / 14)
+-- and Arcane share. Hold the weapon component and armor profile constant.
+local function ShotWeights()
+    local weights={1,1.74,2.03}
+    if type(UnitRangedAttackPower)~="function" then return weights end
+    local ok,base,plus,minus=pcall(UnitRangedAttackPower,"player")
+    if not ok then return weights end
+    base=Num(ns.Clean(base));plus=Num(ns.Clean(plus));minus=Num(ns.Clean(minus))
+    if not base or not plus or not minus or base+plus+minus<=0 then return weights end
+    local ap=base+plus+minus
+    local ratio=(196+.105*2400)/(196+.105*ap)
+    weights[2]=weights[2]*ratio*(140+.2*ap+359)/(140+.2*2400+359)
+    weights[3]=weights[3]*ratio*(140+.2*ap+590)/(140+.2*2400+590)
+    return weights
+end
+local function ShotInputs(s)
+    if not ns.db.shotPlanning or not ns.PlanShots or s.spec~="mm" or s.targets~=1 or not s.target or s.scanBlocked then return end
+    local spells=s.spells
+    -- Model calibrated for trained endgame shots only.
+    if not spells.arcane or spells.arcane.id~=14287 or not spells.aimed or spells.aimed.id~=20904
+        or (spells.sniper and spells.sniper.id~=1310786) then return end
+    local rate,quiver=Pair(GetRangedHaste)
+    local base=1+math.max(0,Num(quiver) or 0)/100
+    local speed=base+math.max(0,Num(rate) or 0)/100
+    local arc=ArcaneCycle(spells.arcane)
+    local m={cast={0},normal={0,2/base,4/base},arcCD=arc,life=Lifetime(s),
+        value=ShotWeights(),hasteUntil=HasteEnd(s.now)}
+    for i,k in ipairs({"arcane","aimed","sniper"}) do
+        local p=spells[k]
+        local nominal=i==2 and 2 or 4
+        if i>1 then
+            local ms=p and p.castMS
+            -- A non-base, adjusted client duration wins. Never haste it twice.
+            m.cast[i]=ms and ms>0 and ms<=8000 and ms~=nominal*1000 and ms/1000 or nominal/speed
+        end
+        if p then
+            if p.ownClear and not p.syncing then shotTimes[k]=nil end
+            local used=shotTimes[k]
+            local cycle=i==1 and arc or i==2 and 6 or i==3 and 15 or nil
+            if used and used<=s.now then
+                p.usedAt=used
+                if cycle and p.ownActive and used+cycle>s.now then p.modelEnd=used+cycle end
+            end
+        end
+    end
+    return m
+end
 function ns.Snapshot(observeSting)
     local now=Now();local db=ns.db
     ns.ResolvePendingScan()
@@ -753,7 +843,8 @@ function ns.Snapshot(observeSting)
             if type(name)=="string" then range=SpellAPI("IsSpellInRange",name,"target") end
         end
         if s.spec=="mm" and (key=="aimed" or key=="sniper") then
-            facts.instant=Num(Field(SpellAPI("GetSpellInfo",id),"castTime"))==0
+            facts.castMS=Num(Field(SpellAPI("GetSpellInfo",id),"castTime"))
+            facts.instant=facts.castMS==0
         end
         -- Base cooldown ignores talented reductions. Do not sort MM by it.
         if s.spec=="mm" and facts.estimated then remaining=nil;facts.estimated=nil end
@@ -774,6 +865,14 @@ function ns.Snapshot(observeSting)
     s.sting,s.stingEstimated,s.stingRemaining=stingActive,stingEstimated,stingRemaining
     s.markPending=ns.attempts.mark~=nil and now-ns.attempts.mark.at<2
     s.stingQuietReason=ns.StingQuietReason(now)
+    s.shotModel=ShotInputs(s)
+    -- SUCCEEDED may precede the GCD readback. Only project an instant
+    -- action in the short adapter fence, never light a second spell here.
+    if s.shotModel and not s.casting and s.lastActionKey=="arcane" and s.lastActionAt
+        and now>=s.lastActionAt and now-s.lastActionAt<1.5 and
+        ((not s.gcd and s.spells.arcane.syncing) or (s.gcd and not s.gcdRemaining)) then
+        s.gcd=true;s.gcdRemaining=1.5-(now-s.lastActionAt);s.gcdEstimated=true
+    end
     return s
 end
 function ns.SpellName(key)
@@ -946,6 +1045,9 @@ function ns.Command(message)
             or not trackingCache.talented and "天赋未确认" or "当前无需提醒或追踪信息不可读")
             .." / 位于主图标"..(ns.db.trackingSide=="left" and "左侧" or "右侧").."（屏幕边缘可换侧）")
         local nextAction=ns.Recommend(s,ns.Decide(s),ns.CopyRecommendationState())
+        if s.spec=="mm" then
+            Say(nextAction.comparison and ("单体路径相对分 / "..nextAction.comparison) or "当前按可确认的技能状态推荐")
+        end
         Say("下一技能："..(nextAction.key and nextAction.key~="auto" and ns.SpellName(nextAction.key) or "未确认")
             ..(nextAction.waitRemaining and (" / 等待 "..string.format("%.1f",nextAction.waitRemaining).." 秒")
                 or nextAction.wait and " / 等待时间不可计算" or "")
@@ -1055,18 +1157,24 @@ events:SetScript("OnEvent",function(...)
     local ok=pcall(Event,...)
     if not ok then ns.lastError=true end -- no secret-bearing error string is persisted/printed.
 end)
-local elapsedTotal=0
+local elapsedTotal,nextShotCheck=0,nil
 events:SetScript("OnUpdate",function(_,elapsed)
     if not ns.db then return end
     TickStudy(elapsed)
-    elapsedTotal=elapsedTotal+elapsed;if elapsedTotal<0.1 and not ns.refreshShot then return end;elapsedTotal=0;ns.refreshShot=nil
+    elapsedTotal=elapsedTotal+elapsed
+    if elapsedTotal<.1 and not ns.refreshShot and (not nextShotCheck or Now()<nextShotCheck) then return end
+    elapsedTotal=0;ns.refreshShot=nil;nextShotCheck=nil
     local ok=pcall(function()
         local locked=ns.LayoutLockedByCombat()
         if ns.layoutRefreshPending or locked~=ns.lastLayoutLock then
             ns.layoutRefreshPending=nil;ns.lastLayoutLock=locked;if ns.RefreshOptions then ns.RefreshOptions() end
         end
         if ns.nextScan and Now()>=ns.nextScan and not locked then ns.ScanSpells() end
-        local s=ns.Snapshot(true);ns.UpdateUI(s,ns.Recommend(s,ns.Decide(s)))
+        local s=ns.Snapshot(true);local out=ns.Recommend(s,ns.Decide(s))
+        if out.comparison and out.waitRemaining and out.waitRemaining>0 then
+            nextShotCheck=s.now+out.waitRemaining
+        end
+        ns.UpdateUI(s,out)
     end)
     if not ok then ns.ClearRecommendation();ns.lastError=true;if ns.ShowError then ns.ShowError() end end
 end)

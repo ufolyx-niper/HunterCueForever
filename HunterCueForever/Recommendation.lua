@@ -253,9 +253,9 @@ function ns.GCDPreviewState(s)
     end
     return out or s
 end
--- MM has no latch or grace period. The adapter fences spent families even
+-- The adapter fences spent families even
 -- when two successes arrive together. Evaluate once at the next free instant.
-local function Marksman(s)
+local function Marksman(s,memo)
     if not s.target or s.scanBlocked then return ns.Decide(s) end
     local future,delay,conditional
     if s.casting then
@@ -273,12 +273,17 @@ local function Marksman(s)
             for _,member in ipairs(ns.family[key] or {}) do future.spells[member]=nil end
             conditional=true
         end
-    elseif s.gcd and s.gcdRemaining and not s.gcdEstimated then
+    elseif s.gcd and s.gcdRemaining and (not s.gcdEstimated or s.shotModel) then
         delay=s.gcdRemaining
         future=ns.FutureState(s,delay)
     else future=s end
-    local out=ns.Decide(future)
-    if not ns.ChoiceValid(future,out.key,false) then
+    local plan
+    if not conditional and s.shotModel and ns.PlanShots then
+        plan=ns.PlanShots(s,future,delay or 0,memo)
+        if plan and plan.tooLate then return plan end
+    end
+    local out=plan or ns.Decide(future)
+    if not plan and not ns.ChoiceValid(future,out.key,false) then
         local gap=ns.PlanWait(future,out)
         if not gap then return s.casting and ns.Decide(s) or out end
         out=WaitingOutput(future,out,gap)
@@ -289,7 +294,7 @@ local function Marksman(s)
         out.waitSource=nil
     end
     if delay or conditional then
-        if not conditional and not out.unknown and not s.gcdEstimated then
+        if not conditional and not out.unknown and (not s.gcdEstimated or plan) then
             out.waitRemaining=delay+(out.waitRemaining or 0)
             if out.waitRemaining>HORIZON then return {reason="等待冷却",move=""} end
         else out.waitRemaining=nil end
@@ -300,16 +305,16 @@ end
 function ns.Recommend(s,raw,memo)
     local preview=ns.GCDPreviewState(s)
     if preview~=s then raw=ns.Decide(preview) end
-    local out=s.spec=="mm" and Marksman(preview) or Recommend(preview,raw,memo)
+    local out=s.spec=="mm" and Marksman(preview,memo or ns.recommendationState) or Recommend(preview,raw,memo)
     local p=out.key and s.spells[out.key]
     if p and out.key~="auto" then
         out.provisional=p.gcdPreview==true
-        out.estimated=p.estimated or s.gcdEstimated or (s.gcdKnown==false and out.waitRemaining~=nil)
+        out.estimated=out.estimated or p.estimated or s.gcdEstimated or (s.gcdKnown==false and out.waitRemaining~=nil)
         out.nativeOnly=s.gcdKnown==false and not out.wait
         if not out.castPreview and s.gcd then
             out.waitSource=nil
             out.wait=true
-            if s.gcd and s.gcdRemaining and p.remaining then out.waitRemaining=math.max(out.waitRemaining or 0,s.gcdRemaining,p.remaining)
+            if s.gcd and s.gcdRemaining and (p.remaining or out.estimated and out.waitRemaining) then out.waitRemaining=math.max(out.waitRemaining or 0,s.gcdRemaining,p.remaining or 0)
             else out.waitRemaining=nil end
             out.waitSource=out.waitRemaining==nil and s.gcd and (p.ownClear==true or p.remaining==0) and "gcd" or nil
         end
@@ -318,12 +323,12 @@ function ns.Recommend(s,raw,memo)
                 out.stop=true;out.wait=true;out.reason="找空档停步，站定后施放"
                 if out.waitRemaining and out.waitRemaining<=EPS then out.waitRemaining=nil end
             end
-            if out.nativeOnly or s.gcdKnown==false or (s.gcd and s.gcdEstimated) then
+            if out.nativeOnly or s.gcdKnown==false or (s.gcd and s.gcdEstimated and not out.comparison) then
                 out.wait=true;out.waitRemaining=nil
             end
         end
         if out.provisional then out.wait=true end
-        if out.estimated and out.waitRemaining then out.reason="依施放与基础冷却估算" end
+        if out.estimated and out.waitRemaining then out.reason="依施放记录估算，等待确认" end
     end
     return out
 end
