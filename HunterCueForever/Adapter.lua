@@ -931,6 +931,7 @@ function ns.Command(message)
         local s=ns.Snapshot();local count=0;for _ in pairs(ns.known) do count=count+1 end
         Say(ns.version.." / "..s.spec.." / "..s.mode.." / 已学技能组 "..count)
         Say(ns.TargetStatusText())
+        if ns.ManaStatus then Say("团本补蓝 "..ns.ManaStatus()) end
         local mark=ns.MarkCue(s)
         Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or mark=="unknown" and "未确认" or "无提醒").." / 移动 "..tostring(s.moving))
         for _,key in ipairs({"arcane","aimed","sniper"}) do

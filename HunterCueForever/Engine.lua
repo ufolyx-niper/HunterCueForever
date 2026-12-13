@@ -14,7 +14,7 @@ local function Ready(s,k,waiting)
     if ns.meleeSpell[k] and s.melee~=true then return false end
     if ns.castTime[k] and s.moving~=false then
         local dynamic=s.spec=="mm" and (k=="aimed" or k=="sniper")
-        if not dynamic or (not p.instant and s.moving~=nil) then return false end
+        if not dynamic then return false end -- MM may prepare a shot for the next stop.
     end
     if k=="raptor" and p.queued~=false then return false end
     return true
@@ -198,7 +198,11 @@ function ns.Decide(s)
         if Pick("arcane","两鹰一奥术 · 奥术阶段") or Pick("hawk","两鹰一奥术 · 雄鹰阶段")
             or Pick("aimed","瞄准填充") then return out end
     elseif s.spec=="mm" then
-        if Pick("arcane","奥术优先") or Pick("aimed","瞄准射击") or Pick("sniper","狙击") then return out end
+        if Pick("arcane","奥术优先") then return out end
+        local aimed,sniper=s.spells.aimed,s.spells.sniper
+        if s.moving~=false and sniper and sniper.instant and not (aimed and aimed.instant)
+            and Pick("sniper","瞬发狙击") then return out end
+        if Pick("aimed","瞄准射击") or Pick("sniper","狙击") then return out end
     elseif s.spec=="generic" then
         if Pick("arcane","专精待确认 · 通用远程") or Pick("aimed","专精待确认 · 瞄准") then return out end
     elseif s.spec=="sv" then

@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: MIT
 local _,ns=...
 ns.optionViews={}
-local enums={spec={"auto","bm","mm","sv"},mode={"balanced","conserve","burst"},
+local enums={runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},mode={"balanced","conserve","burst"},
     targets={0,1,3,6},visibility={"always","target","combat"},weave={"normal","aggressive"},markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
-local labels={right="向右展开",left="向左展开",auto="自动识别",bm="兽王",mm="射击",sv="生存",balanced="均衡",conserve="省蓝",burst="全力",
+local labels={demon="恶魔符文",dark="黑暗符文",right="向右展开",left="向左展开",auto="自动识别",bm="兽王",mm="射击",sv="生存",balanced="均衡",conserve="省蓝",burst="全力",
     always="始终显示",target="有敌对目标时",combat="仅战斗中",normal="常规穿插",aggressive="积极穿插",off="关闭",priority="精英 / 首领（推荐）",all="所有敌对目标",[0]="自动估算",[1]="强制单体",[3]="强制 3+ 目标",[6]="强制 6+ 目标"}
-local layoutFields={trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
+local layoutFields={manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
 local function ValidNumber(v) return type(v)=="number" and v==v and math.abs(v)<1e10 end
 local function Refresh()
@@ -112,7 +112,7 @@ local function BuildCanvas(parent)
         content=CreateFrame("Frame",nil,canvas)
         content:SetSize(550,height);content:SetPoint("TOPLEFT");content:Hide()
         v.pages[i]=content
-        v.tabs[i]=Button(panel,title,12+(i-1)*89,48,86,function() SelectPage(i) end)
+        v.tabs[i]=Button(panel,title,12+(i-1)*76,48,74,function() SelectPage(i) end)
     end
     Text(panel,"HunterCue Forever",16,6,202,17,30)
     c.preview=Button(panel,"",218,8,178,function() ns.TogglePreview();ns.RefreshOptions() end)
@@ -193,13 +193,22 @@ local function BuildCanvas(parent)
 
     Page("循环",402)
     Text(content,"射击",16,6,520,16)
-    Check("mmSniper","奥射和瞄准均不可用时推荐狙击",42)
-    Text(content,"射击专精随技能状态更新。移动时只提示可移动施放的射击。\n省蓝模式跳过瞄准。群体技能优先级取决于目标数量。",16,80,520,12,52)
+    Check("mmSniper","允许推荐狙击，移动时优先可用的瞬发射击",42)
+    Text(content,"射击专精随技能状态更新。移动时灰色「停步」表示可找空档站定施放。\n省蓝模式跳过瞄准。群体技能优先级取决于目标数量。",16,80,520,12,52)
     Text(content,"兽王与生存",16,146,520,16)
     Check("stableRecommendations","公共冷却期间保留仍可用的推荐",184)
     Choice("weave","生存穿插方式",222)
     Check("traps","生存专精提示伤害陷阱",260)
     Text(content,"自动估算依赖可见的敌方姓名板，无法判断敌人是否聚集。\n战斗中可用 /hcf targets next 切换目标数量。",16,310,520,12,56)
+
+    Page("团本补蓝",430)
+    Check("manaPotion","特效法力药水（大蓝）",4)
+    Check("manaRune","恶魔符文或黑暗符文",40)
+    Choice("runeFirst","两种符文都有时优先",82)
+    Slider("runeHealth","符文最低生命值比例",124,70,100,1)
+    Slider("manaSize","补蓝图标大小",188,24,72,1)
+    Slider("manaGap","与主图标间距",252,0,80,1)
+    Text(content,"仅在团本首领战中提醒。缺蓝满 2250 优先大蓝，满 1500 可提示符文。\n符文消耗生命，当前生命值还须达到 2000 点。请避开高伤害时段。\n图标随主图标移动。预览显示示例，实际使用请按自己的快捷键。",16,314,520,12,100)
 
     Page("爆发追踪",410)
     Check("cooldowns","显示爆发提醒",6)
@@ -263,10 +272,11 @@ local function BuildCanvas(parent)
     SelectPage(1)
     function v.Refresh()
         v.refreshing=true
+        c.runeHealth:SetValue(ns.db.runeHealth);c.runeHealthLabel:SetText(ns.db.runeHealth.."%")
         c.markLead:SetValue(ns.db.markLead);c.markLeadLabel:SetText(ns.db.markLead.." 秒")
-        for _,k in ipairs({"cueLabels","markGlow","enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
+        for _,k in ipairs({"manaPotion","manaRune","cueLabels","markGlow","enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
         for k in pairs(enums) do c[k]:SetText(labels[ns.db[k]]) end
-        for _,k in ipairs({"mainSize","burstSize","burstSpacing","stingSize","previewFontSize","trackingSize"}) do c[k]:SetValue(ns.db[k]);c[k.."Label"]:SetText(ns.db[k].." px") end
+        for _,k in ipairs({"manaSize","manaGap","mainSize","burstSize","burstSpacing","stingSize","previewFontSize","trackingSize"}) do c[k]:SetValue(ns.db[k]);c[k.."Label"]:SetText(ns.db[k].." px") end
         c.x:SetText(string.format("%.1f",ns.db.x));c.y:SetText(string.format("%.1f",ns.db.y))
         for _,k in ipairs({"burstX","burstY","stingX","stingY","stingRefreshTime","stingOpeningHealth"}) do
             c[k].inputDirty=false
@@ -287,6 +297,7 @@ local function BuildCanvas(parent)
         if combat then c.x:ClearFocus();c.y:ClearFocus() end
         c.stingOpeningHealth:EnableMouse(not combat and ns.db.stingOpening)
         c.stingOpeningHealth:EnableKeyboard(not combat and ns.db.stingOpening)
+        c.runeFirst:SetEnabled(ns.db.manaRune);c.runeHealth:SetEnabled(ns.db.manaRune and not combat)
         c.markGlow:SetEnabled(ns.db.markReminder~="off")
         c.markLead:SetEnabled(not combat and ns.db.markReminder~="off")
         c.weave:SetEnabled(ns.Profile()=="sv")

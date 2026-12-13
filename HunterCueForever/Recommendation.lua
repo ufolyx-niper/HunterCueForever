@@ -314,8 +314,9 @@ function ns.Recommend(s,raw,memo)
             out.waitSource=out.waitRemaining==nil and s.gcd and (p.ownClear==true or p.remaining==0) and "gcd" or nil
         end
         if s.spec=="mm" then
-            if s.moving==nil and (out.key=="aimed" or out.key=="sniper") and not p.instant then
-                out.stop=true;out.wait=true;out.reason="确认站定后再施放"
+            if s.moving~=false and (out.key=="aimed" or out.key=="sniper") and not p.instant then
+                out.stop=true;out.wait=true;out.reason="找空档停步，站定后施放"
+                if out.waitRemaining and out.waitRemaining<=EPS then out.waitRemaining=nil end
             end
             if out.nativeOnly or s.gcdKnown==false or (s.gcd and s.gcdEstimated) then
                 out.wait=true;out.waitRemaining=nil

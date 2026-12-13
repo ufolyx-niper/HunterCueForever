@@ -85,6 +85,7 @@ local function Render()
     if ns.RefreshEditControls then ns.RefreshEditControls() end
     if ns.UpdateStingPreview then ns.UpdateStingPreview() end
     local preview=ns.preview==true
+    if ns.RefreshMana then ns.RefreshMana() end
     local visible=ns.ShouldShow(ns.db,lastState,preview) and (not renderFault or preview)
     root:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
     root:SetShown(visible)
@@ -96,13 +97,13 @@ local function Render()
     mainButton:SetShown(visible and key~=nil);mainButton:EnableMouse(visible and key~=nil and not preview and not lastState.inCombat)
     local wait=not preview and lastOutput.wait==true
     local caption=key and names[key]
-    if caption and lastOutput.stop and not preview then caption="停步·"..caption
+    if caption and lastOutput.stop and not preview then caption="停步"..caption
     elseif caption and wait and not lastOutput.waitRemaining then caption="待·"..caption end
     if not key and lastState.target and lastState.playerAlive then
         caption=lastState.casting and "施法中" or lastState.scanBlocked and "确认中"
             or lastState.ranged==false and "调距离" or lastState.moving and "移动中" or "等待"
     end
-    local compact=ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or wait)
+    local compact=(preview or not lastOutput.stop) and ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or wait)
     ns.actionLabel:SetShown(visible and ns.db.cueLabels and caption~=nil and not compact)
     if caption then
         ns.actionLabel:SetText(caption)
@@ -116,7 +117,7 @@ local function Render()
         local seconds=preview and 2 or lastOutput.waitRemaining
         icon:SetDesaturated(wait)
         ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
-        local showDigits=(preview or lastOutput.wait) and ns.db.previewNumbers and type(seconds)=="number" and seconds>0
+        local showDigits=(preview or lastOutput.wait) and not (not preview and lastOutput.stop and ns.db.cueLabels and ns.db.mainSize<44) and ns.db.previewNumbers and type(seconds)=="number" and seconds>0
         if showDigits then
             ns.waitDigits:SetText((lastOutput.estimated and "~" or "")..math.ceil(seconds))
             if ns.waitDigits.hcfSize~=ns.db.previewFontSize then
