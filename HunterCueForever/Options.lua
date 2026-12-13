@@ -3,7 +3,7 @@ local _,ns=...
 ns.optionViews={}
 local enums={spec={"auto","bm","mm","sv"},mode={"balanced","conserve","burst"},
     targets={0,1,3,6},visibility={"always","target","combat"},weave={"normal","aggressive"},markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
-local labels={right="向右展开",left="向左展开",auto="自动识别",bm="兽王",mm="射击",sv="生存 weaving",balanced="均衡",conserve="省蓝",burst="全力",
+local labels={right="向右展开",left="向左展开",auto="自动识别",bm="兽王",mm="射击",sv="生存",balanced="均衡",conserve="省蓝",burst="全力",
     always="始终显示",target="有敌对目标时",combat="仅战斗中",normal="常规穿插",aggressive="积极穿插",off="关闭",priority="精英 / 首领（推荐）",all="所有敌对目标",[0]="自动估算",[1]="强制单体",[3]="强制 3+ 目标",[6]="强制 6+ 目标"}
 local layoutFields={trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
@@ -40,7 +40,8 @@ function ns.ResetLayout()
 end
 function ns.ArrangeSmallIcons()
     if ns.LayoutLockedByCombat() then return false end
-    local l=ns.GroupLayout(ns.db,#ns.ReminderSlots(ns.db,ns.known))
+    local slots=ns.ReminderSlots(ns.db,ns.known)
+    local l=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark")
     ns.db.burstX=ns.db.x+l.firstOffset
     ns.db.burstY=ns.db.y-ns.db.mainSize/2-ns.db.rowGap-ns.db.burstSize/2
     ns.db.groupLayoutVersion=1;Refresh();return true
@@ -89,13 +90,43 @@ end
 local function BuildCanvas(parent)
     local panel=CreateFrame("Frame",nil,parent);panel:Hide()
     local scroll=CreateFrame("ScrollFrame",nil,panel,"UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT",0,0);scroll:SetPoint("BOTTOMRIGHT",-28,0)
-    local content=CreateFrame("Frame",nil,scroll);content:SetSize(560,3220);scroll:SetScrollChild(content)
-    local v={panel=panel,controls={},layoutControls={},numericControls={},refreshing=false};ns.optionViews[#ns.optionViews+1]=v
+    scroll:SetPoint("TOPLEFT",0,-86);scroll:SetPoint("BOTTOMRIGHT",-28,42)
+    local canvas=CreateFrame("Frame",nil,scroll);canvas:SetSize(550,430);scroll:SetScrollChild(canvas)
+    local v={panel=panel,controls={},layoutControls={},numericControls={},refreshing=false,pages={},tabs={}}
+    ns.optionViews[#ns.optionViews+1]=v
     local c=v.controls
-    Text(content,"HunterCue Forever · 设置",16,12,520,20,28)
-    Text(content,"三个独立区域：主推荐、爆发/印记整组、毒蛇。/hcf 随时打开设置。",16,46,520,12,32)
-    Text(content,"显示与布局",16,88,520,16)
+    local content
+    local function SelectPage(index)
+        ns.resetArmed=false
+        for i,page in ipairs(v.pages) do
+            page:SetShown(i==index)
+            v.tabs[i]:SetEnabled(i~=index)
+        end
+        canvas:SetHeight(v.pages[index]:GetHeight())
+        scroll:SetVerticalScroll(0)
+        v.selected=index
+        if v.Refresh then v.Refresh() end
+    end
+    local function Page(title,height)
+        local i=#v.pages+1
+        content=CreateFrame("Frame",nil,canvas)
+        content:SetSize(550,height);content:SetPoint("TOPLEFT");content:Hide()
+        v.pages[i]=content
+        v.tabs[i]=Button(panel,title,12+(i-1)*89,48,86,function() SelectPage(i) end)
+    end
+    Text(panel,"HunterCue Forever",16,6,202,17,30)
+    c.preview=Button(panel,"",218,8,178,function() ns.TogglePreview();ns.RefreshOptions() end)
+    c.position=Button(panel,"解锁并定位",402,8,140,ns.StartPositioning)
+    c.layoutReset=Button(panel,"重置布局",292,0,106,ns.ResetLayout)
+    c.reset=Button(panel,"",402,0,140,function()
+        if ns.LayoutLockedByCombat() then return end
+        if ns.resetArmed then ns.ResetAll() else ns.resetArmed=true;ns.RefreshOptions() end
+    end)
+    for _,b in ipairs({c.preview,c.position,c.layoutReset,c.reset}) do table.insert(v.layoutControls,b) end
+    c.layoutReset:ClearAllPoints();c.layoutReset:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",292,6)
+    c.reset:ClearAllPoints();c.reset:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",402,6)
+    v.status=Text(panel,"",16,0,270,11,38)
+    v.status:ClearAllPoints();v.status:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",16,0)
     local function Check(key,label,y,layout)
         local b=CreateFrame("CheckButton",nil,content,"UICheckButtonTemplate")
         b:SetPoint("TOPLEFT",16,-y);b:SetSize(26,26);Text(content,label,48,y+2,490,12,24)
@@ -125,9 +156,6 @@ local function BuildCanvas(parent)
         b:SetScript("OnEscapePressed",function(self) self.inputDirty=false;self:SetText(tostring(ns.db[key]));self:ClearFocus() end)
         c[key]=b;v.numericControls[#v.numericControls+1]=b
     end
-    Check("enabled","显示 HUD（隐藏后仍可用 /hcf 打开设置）",112)
-    Check("locked","锁定 HUD 位置（取消锁定后在预览中拖动）",146,true)
-    Choice("visibility","显示条件（点击切换）",182)
     local function Slider(key,label,y,low,high,step)
         Text(content,label,16,y,350,12)
         local number=Text(content,"",435,y,100,12)
@@ -143,18 +171,69 @@ local function BuildCanvas(parent)
         end)
         c[key]=b;c[key.."Label"]=number;v.layoutControls[#v.layoutControls+1]=b
     end
-    Slider("mainSize","主推荐图标大小 · 24–160 px",225,24,160,1)
-    Slider("burstSize","爆发/印记组图标大小 · 12–96 px",285,12,96,1)
-    Slider("burstSpacing","组内图标间隔 · 0–40 px（立即生效）",345,0,40,1)
-    Choice("burstDirection","爆发/印记组展开方向",405)
-    v.layoutControls[#v.layoutControls+1]=c.burstDirection
-    Text(content,"主推荐位置（爆发组和毒蛇分别拖动）",16,471,290,12)
-    c.arrange=Button(content,"整组移到主图标下方",320,463,216,ns.ArrangeSmallIcons)
-    v.layoutControls[#v.layoutControls+1]=c.arrange
+    Page("常用",402)
+    Check("enabled","显示技能提示",6)
+    Choice("visibility","显示条件",44)
+    Choice("spec","猎人专精",82)
+    Choice("mode","法力策略",120)
+    Choice("targets","目标数量",158)
+    Text(content,"点击选项切换。敌人分散或需要控场时，可选强制单体。",16,190,520,12)
+    Check("cueLabels","显示技能名和印记状态",226)
+    Check("previewNumbers","显示等待秒数",260)
+    Slider("mainSize","主图标大小",302,24,160,1)
+    Text(content,"彩色表示当前推荐，灰色表示等待。读条或引导结束后再施放。",16,362,520,12)
+
+    Page("印记",344)
+    Text(content,"猎人印记",16,6,520,16)
+    Choice("markReminder","提醒范围",46)
+    Check("markInCombat","战斗中提醒",86)
+    Check("markGlow","缺失且可施放时发光，临近到期时预警",124)
+    Slider("markLead","提前提醒秒数（0 关闭到期预警）",170,0,15,1)
+    Text(content,"印记位于爆发栏末端，关闭爆发提醒后仍可显示。\n缺印记  当前目标没有印记。灰色表示暂时无法确认可施放。\n将到期  本人或队友的印记即将结束。\n未确认  无法读取目标减益，请核对目标。",16,236,520,12,92)
+
+    Page("循环",402)
+    Text(content,"射击",16,6,520,16)
+    Check("mmSniper","奥射和瞄准均不可用时推荐狙击",42)
+    Text(content,"射击专精随技能状态更新。移动时只提示可移动施放的射击。\n省蓝模式跳过瞄准。群体技能优先级取决于目标数量。",16,80,520,12,52)
+    Text(content,"兽王与生存",16,146,520,16)
+    Check("stableRecommendations","公共冷却期间保留仍可用的推荐",184)
+    Choice("weave","生存穿插方式",222)
+    Check("traps","生存专精提示伤害陷阱",260)
+    Text(content,"自动估算依赖可见的敌方姓名板，无法判断敌人是否聚集。\n战斗中可用 /hcf targets next 切换目标数量。",16,310,520,12,56)
+
+    Page("爆发追踪",410)
+    Check("cooldowns","显示爆发提醒",6)
+    Check("burstRacial","狂暴",42)
+    Check("burstRapid","急速射击",78)
+    Check("burstWrath","狂野怒火",114)
+    Check("burstGlow","爆发技能就绪时发光",150)
+    Text(content,"强化追踪",16,206,520,16)
+    Check("trackingReminder","提示当前目标所需的猎人追踪",246)
+    Choice("trackingSide","追踪图标位置",284)
+    table.insert(v.layoutControls,c.trackingSide)
+    Slider("trackingSize","追踪图标大小",330,16,64,1)
+
+    Page("毒蛇钉刺",458)
+    Check("stingEnabled","显示毒蛇钉刺",6)
+    Check("stingIdle","无需补钉刺时保留灰色图标",40)
+    Check("stingGlow","需要补钉刺时发光",74)
+    Slider("stingSize","钉刺图标大小",114,16,128,1)
+    NumberField("stingRefreshTime","预计存活时间下限（1 至 60 秒）",182)
+    Check("stingOpening","无法估算存活时间时参考开怪血量",220)
+    NumberField("stingOpeningHealth","开怪血量下限",258)
+    Check("stingSkipElementals","跳过元素生物",298)
+    c.stingStatus=Text(content,"",16,342,520,12,58)
+
+    Page("布局",632)
+    Check("locked","锁定位置",6,true)
+    Slider("previewFontSize","等待数字字号",46,10,48,1)
+    Text(content,"主图标坐标",16,117,280,15)
+    c.arrange=Button(content,"爆发栏移至主图标下方",310,117,222,ns.ArrangeSmallIcons)
+    table.insert(v.layoutControls,c.arrange)
     local function Edit(key,x)
-        Text(content,key:upper(),x,504,20,12)
+        Text(content,key:upper(),x,176,20,12)
         local b=CreateFrame("EditBox",nil,content,"InputBoxTemplate")
-        b:SetPoint("TOPLEFT",x+26,-497);b:SetSize(160,26);b:SetAutoFocus(false);b:SetMaxLetters(12)
+        b:SetPoint("TOPLEFT",x+26,-169);b:SetSize(160,26);b:SetAutoFocus(false);b:SetMaxLetters(12)
         b:SetScript("OnEscapePressed",function(self) self:ClearFocus();ns.RefreshOptions() end)
         c[key]=b
     end
@@ -165,87 +244,27 @@ local function BuildCanvas(parent)
         if not ok then v.status:SetText("请输入 -4000 至 4000 的有效坐标，并在脱战时调整。") end
     end
     c.x:SetScript("OnEnterPressed",ApplyPosition);c.y:SetScript("OnEnterPressed",ApplyPosition)
-    c.apply=Button(content,"应用坐标",16,534,110,ApplyPosition);v.layoutControls[#v.layoutControls+1]=c.apply
-    c.center=Button(content,"居中",132,534,80,function() ns.SetPosition(0,0) end);v.layoutControls[#v.layoutControls+1]=c.center
+    c.apply=Button(content,"应用坐标",16,206,110,ApplyPosition);v.layoutControls[#v.layoutControls+1]=c.apply
+    c.center=Button(content,"居中",132,206,80,function() ns.SetPosition(0,0) end);v.layoutControls[#v.layoutControls+1]=c.center
     for i,entry in ipairs({{"左",-10,0},{"右",10,0},{"上",0,10},{"下",0,-10}}) do
         local label,dx,dy=entry[1],entry[2],entry[3]
-        local b=Button(content,label,222+(i-1)*79,534,72,function() ns.SetPosition((ns.appliedX or ns.db.x)+dx,(ns.appliedY or ns.db.y)+dy) end)
+        local b=Button(content,label,222+(i-1)*79,206,72,function() ns.SetPosition((ns.appliedX or ns.db.x)+dx,(ns.appliedY or ns.db.y)+dy) end)
         v.layoutControls[#v.layoutControls+1]=b;c["nudge"..i]=b
     end
-    c.preview=Button(content,"",16,580,250,function() ns.TogglePreview();ns.RefreshOptions() end)
-    v.layoutControls[#v.layoutControls+1]=c.preview
-    c.position=Button(content,"解锁并定位",280,580,250,ns.StartPositioning)
-    v.layoutControls[#v.layoutControls+1]=c.position
-    c.layoutReset=Button(content,"重置布局",16,624,140,ns.ResetLayout);v.layoutControls[#v.layoutControls+1]=c.layoutReset
-    Text(content,"关闭设置仍可拖动；点屏幕上方“完成”结束。\n进战斗自动退出。重置布局保留循环偏好。",170,620,365,11,44)
-    Text(content,"常规循环与稳定提示",16,674,520,16)
-    Choice("spec","专精（点击切换）",706);Choice("mode","输出策略（点击切换）",744);Choice("targets","目标数量（点击切换）",782)
-    Check("traps","允许伤害陷阱提示（默认关闭，注意控场怪）",822)
-    Choice("weave","穿插方式 · 仅生存",862)
-    Check("stableRecommendations","公共 CD 内固定下一技能（推荐）",906)
-    Text(content,"读条期间灰色图标是下一技能预告：等读条结束，勿打断。\n自动估算与手动目标数在上方切换；详细限制见本页底部。\n战斗切换：/hcf targets next 或 /hcf mode next。",16,944,520,11,52)
-    Text(content,"独立爆发栏 · 冷却中隐藏",16,1004,520,16)
-    Check("cooldowns","启用下方爆发提醒（不替换大图标）",1036)
-    Check("burstRacial","巨魔：狂暴",1070)
-    Check("burstRapid","急速射击",1104)
-    Check("burstWrath","兽王：狂野怒火",1138)
-    Check("burstGlow","爆发就绪时发光（狂暴 / 急速射击 / 狂野怒火）",1172)
-    NumberField("burstX","爆发组起点 X · 第一个图标中心",1268)
-    NumberField("burstY","爆发组起点 Y · 第一个图标中心",1306)
-    Text(content,"已学会且自身冷却就绪时提醒；公共CD期间保留就绪图标。\n自身冷却、资源不足或无法确认状态时隐藏；狂野怒火需存活宠物。\n图标不是立即可施放的保证，其他限制仍以游戏为准。",16,1206,520,11,52)
-    Text(content,"猎人印记 · 独立提醒，不进入常规大图标",16,1380,520,16)
-    Choice("markReminder","印记提醒范围",1416)
-    Check("markInCombat","战斗中也提醒（默认开启）",1454)
-    Text(content,"默认在开怪前和战斗中提醒当前缺少印记的精英或首领。\n目标已有任何猎人的印记，或减益状态不可读时，印记图标隐藏。\n所有图标仅作提示，仍需自己按技能；不会自动转移或覆盖印记。",16,1488,520,11,64)
-    Text(content,"毒蛇钉刺 · 独立监控",16,1580,520,16)
-    Check("stingEnabled","启用毒蛇监控（不进入常规大图标）",1612)
-    Check("stingIdle","没有补钉刺提示时保留灰色图标（默认隐藏）",1646)
-    Check("stingGlow","值得补毒蛇时发光（沿用存活时间 / 开怪血量规则）",1680)
-    Slider("stingSize","毒蛇图标大小 · 16–128 px",1718,16,128,1)
-    NumberField("stingX","毒蛇 X · -4000 至 4000",1782)
-    NumberField("stingY","毒蛇 Y · -4000 至 4000",1820)
-    NumberField("stingRefreshTime","预计剩余击杀时间门槛 · 1–60 秒",1858)
-    Check("stingOpening","估不出存活时间时启用开怪血量规则",1896)
-    NumberField("stingOpeningHealth","开怪当前血量门槛 · 1–10000000",1934)
-    Check("stingSkipElementals","跳过元素生物的补钉刺提醒（按类别，非免疫判断）",1974)
-    Text(content,"灰色 + 转圈：已有你的钉刺；亮色/发光：缺失且值得补。无数字。\n只监控当前敌对目标，可单独拖动。关闭设置后仍可继续定位。\n开怪默认血量 5000，估算存活默认 10 秒；不是必中或 DPS 保证。",16,2012,520,11,64)
-    c.stingStatus=Text(content,"",16,2084,520,11,48)
-    c.reset=Button(content,"重置全部设置…",16,2154,250,function()
-        if ns.LayoutLockedByCombat() then return end
-        if ns.resetArmed then ns.ResetAll() else ns.resetArmed=true;ns.RefreshOptions() end
-    end);v.layoutControls[#v.layoutControls+1]=c.reset
-    Check("mmSniper","射击：允许狙击填充（默认开启）",2236)
-    Text(content,"缺蓝的长战斗可关闭比较；短战斗和团队增益下未必更好。\n仍需手动收宠启用孤狼，插件不会自动收宠或改天赋。",16,2274,520,11,44)
-    Text(content,"自动目标估算",16,2330,520,16)
-    Text(content,"仅统计可见、确认与本队交战且在远程或近战技能范围内的怪。\n需开启敌方姓名板；不保证怪聚在同一群攻范围，也不能可靠排除控场。\n控场或分散拉怪时选“强制单体”；数据不足回退单体。\n新安装默认自动。手动 3+ 兽王跳过乱射，6+ 射击与兽王先打多重。\n/hcf status 查看确认数量、当前策略和回退原因。",16,2366,520,11,110)
-    Text(content,"下一技能 · 公共 CD 与空档预告",16,2500,520,16)
-    Check("previewNumbers","大图标显示等待秒数（默认开启）",2538)
-    Slider("previewFontSize","等待数字字号 · 10–48 px",2576,10,48,1)
-    Text(content,"灰色加数字表示等待；彩色图标提示优先准备的技能。\n数字取实际行动等待时间；受限时可能只有原生转圈或没有数字。\n空档最多预告10秒；顺序未知时显示当前优先准备的技能。\n带 ~ 的数字是估算；时间不可读时看技能图标和原生转圈。",16,2644,520,11,90)
-    Text(content,"强化追踪提醒",16,2760,520,16)
-    local sample=content:CreateTexture(nil,"ARTWORK")
-    sample:SetSize(24,24);sample:SetPoint("TOPLEFT",190,-2756)
-    sample:SetTexture(ns.SpellIcon("auto"))
-    local trackingSample=content:CreateTexture(nil,"ARTWORK")
-    trackingSample:SetSize(18,18);trackingSample:SetPoint("LEFT",sample,"RIGHT",4,0)
-    trackingSample:SetTexture(132328)
-    Text(content,"示例：主技能旁的小图标为追踪",246,2759,292,11,22)
-
-    Check("trackingReminder","提示当前目标所需的猎人追踪",2796)
-    Choice("trackingSide","追踪图标位置",2834)
-    v.layoutControls[#v.layoutControls+1]=c.trackingSide
-    Slider("trackingSize","追踪图标大小 · 16–64 px",2870,16,64,1)
-    Text(content,"图标跟随主图标移动。追踪正确时隐藏，战斗中类型受限时尝试原生显示。",16,2948,520,11,44)
-    Text(content,"限期战斗日志采样",16,3020,520,16)
-    Check("studyLogging","登录此猎人时自动记录，至多伦多时间 11 月 29 日 16:00",3056)
-    Text(content,"游戏会将野外和副本的完整战斗事件写入本机 Logs。\n用 /hcf sample off 提前结束。已由其他插件开启的日志由原插件管理。",16,3094,520,11,55)
-    c.studyStatus=Text(content,"",16,3154,520,11,32)
-    v.status=Text(content,"",16,2190,520,12,42)
+    Slider("burstSize","爆发图标大小（印记同步放大）",250,12,96,1)
+    Slider("burstSpacing","爆发栏间距",310,0,40,1)
+    Choice("burstDirection","爆发栏展开方向",376)
+    table.insert(v.layoutControls,c.burstDirection)
+    NumberField("burstX","爆发栏起点 X",418)
+    NumberField("burstY","爆发栏起点 Y",456)
+    NumberField("stingX","毒蛇钉刺 X",494)
+    NumberField("stingY","毒蛇钉刺 Y",532)
+    Text(content,"坐标范围为 -4000 至 4000。脱战后可用「解锁并定位」拖动。",16,580,520,12)
+    SelectPage(1)
     function v.Refresh()
         v.refreshing=true
-        c.studyLogging:SetChecked(ns.db.studyLogging)
-        c.studyStatus:SetText(ns.StudyStatus())
-        for _,k in ipairs({"enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
+        c.markLead:SetValue(ns.db.markLead);c.markLeadLabel:SetText(ns.db.markLead.." 秒")
+        for _,k in ipairs({"cueLabels","markGlow","enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
         for k in pairs(enums) do c[k]:SetText(labels[ns.db[k]]) end
         for _,k in ipairs({"mainSize","burstSize","burstSpacing","stingSize","previewFontSize","trackingSize"}) do c[k]:SetValue(ns.db[k]);c[k.."Label"]:SetText(ns.db[k].." px") end
         c.x:SetText(string.format("%.1f",ns.db.x));c.y:SetText(string.format("%.1f",ns.db.y))
@@ -257,7 +276,7 @@ local function BuildCanvas(parent)
             or ns.stingUnsupported and "当前客户端原生减益接口不可用，毒蛇监控已停用；常规循环不受影响。"
             or ns.stingInitialized and not ns.stingEstimatorReady and "可显示已有钉刺，但健康曲线接口不可用，无法估算补钉刺提醒。"
             or ns.glowUnavailable and "原生发光模板不可用：普通图标照常提醒，条件不变。"
-            or "高亮沿用原补毒蛇规则；不是目标缺失就亮。总显隐也适用于毒蛇。")
+            or "灰色转圈表示已有您的钉刺。是否提醒补放取决于存活时间或开怪血量。")
         local combat=ns.LayoutLockedByCombat()
         for _,b in ipairs(v.layoutControls) do b:SetEnabled(not combat) end
         for _,b in ipairs(v.numericControls) do
@@ -268,10 +287,12 @@ local function BuildCanvas(parent)
         if combat then c.x:ClearFocus();c.y:ClearFocus() end
         c.stingOpeningHealth:EnableMouse(not combat and ns.db.stingOpening)
         c.stingOpeningHealth:EnableKeyboard(not combat and ns.db.stingOpening)
+        c.markGlow:SetEnabled(ns.db.markReminder~="off")
+        c.markLead:SetEnabled(not combat and ns.db.markReminder~="off")
         c.weave:SetEnabled(ns.Profile()=="sv")
         c.markInCombat:SetEnabled(ns.db.markReminder~="off")
         for _,key in ipairs(ns.burstOrder) do c[ns.burstOption[key]]:SetEnabled(ns.known[key]~=nil and ns.db.cooldowns) end
-        c.preview:SetText(ns.preview and "结束布局预览" or "预览 HUD（无需目标）")
+        c.preview:SetText(ns.preview and "结束布局预览" or "预览提示")
         c.reset:SetText(ns.resetArmed and "确认重置全部设置" or "重置全部设置…")
         local fit=ns.appliedScale and ns.appliedScale<0.999
         local positioned=ns.appliedX and (math.abs(ns.appliedX-ns.db.x)>0.1 or math.abs(ns.appliedY-ns.db.y)>0.1)
@@ -284,14 +305,6 @@ local function BuildCanvas(parent)
     panel:SetScript("OnShow",function() ns.resetArmed=false;v.Refresh() end)
     panel:SetScript("OnHide",function() ns.resetArmed=false end)
     v.Refresh();return v
-end
-function ns.RefreshStudyControls()
-    for _,view in ipairs(ns.optionViews) do
-        if view.controls.studyStatus then
-            view.controls.studyLogging:SetChecked(ns.db.studyLogging)
-            view.controls.studyStatus:SetText(ns.StudyStatus())
-        end
-    end
 end
 function ns.RefreshOptions() for _,v in ipairs(ns.optionViews) do v.Refresh() end end
 local fallback

@@ -74,7 +74,7 @@ function ns.PlanWait(s,raw)
         local out=ns.Decide(future)
         local allowed=false;for _,key in ipairs(ns.futureKeys) do if key==out.key then allowed=true end end
         local p=out.key and s.spells[out.key]
-        if allowed and p and p.remaining and p.remaining>0 and ns.ChoiceValid(s,out.key,true) then
+        if allowed and p and p.remaining and (p.remaining>0 or p.ready) and ns.ChoiceValid(s,out.key,true) then
             return {key=out.key,id=p.id,reason="等待技能 · 保持自动射击",wait=true,remaining=horizon,
                 unknown=opaqueGCD or nil,tentative=unknown>0,plannedAt=(s.now or 0)+horizon,move=raw.move or ""}
         end
@@ -118,8 +118,8 @@ function ns.ProjectCast(s)
     local future=ns.FutureState(s,horizon)
     future.casting=false
     local current=s.spells[s.castKey]
-    if s.mana then
-        if not current or not current.cost then return nil end
+    if s.spec~="mm" and s.mana and (not current or not current.cost) then return nil end
+    if s.mana and current and current.cost then
         -- Reserve the in-flight cast's cost; do not assume it is already paid or
         -- that future regeneration will fund another spell.
         future.mana=math.max(0,s.mana-current.cost)
@@ -128,7 +128,7 @@ function ns.ProjectCast(s)
     for _,key in ipairs(ns.family[s.castKey] or {}) do excluded[key]=true end
     for key,p in pairs(s.spells) do
         local q=future.spells[key]
-        if excluded[key] or (future.mana and (not p.cost or p.cost>future.mana)) then
+        if excluded[key] or (future.mana and ((not p.cost and s.spec~="mm") or (p.cost and p.cost>future.mana))) then
             q.ready=false;q.usable=false;q.remaining=nil
         end
         future.spells[key]=q
@@ -253,20 +253,73 @@ function ns.GCDPreviewState(s)
     end
     return out or s
 end
+-- MM has no latch or grace period. The adapter fences spent families even
+-- when two successes arrive together. Evaluate once at the next free instant.
+local function Marksman(s)
+    if not s.target or s.scanBlocked then return ns.Decide(s) end
+    local future,delay,conditional
+    if s.casting then
+        future,delay=ns.ProjectCast(s)
+        if not future then
+            local key=s.castHint or s.castKey
+            if not key or not ns.castTime[key] or key=="volley" then return ns.Decide(s) end
+            future=ns.FutureState(s,0)
+            future.casting=false
+            local casting=future.spells[key]
+            if casting and casting.cost and future.mana then
+                future.mana=math.max(0,future.mana-casting.cost)
+            end
+            future.spells[key]=nil
+            for _,member in ipairs(ns.family[key] or {}) do future.spells[member]=nil end
+            conditional=true
+        end
+    elseif s.gcd and s.gcdRemaining and not s.gcdEstimated then
+        delay=s.gcdRemaining
+        future=ns.FutureState(s,delay)
+    else future=s end
+    local out=ns.Decide(future)
+    if not ns.ChoiceValid(future,out.key,false) then
+        local gap=ns.PlanWait(future,out)
+        if not gap then return s.casting and ns.Decide(s) or out end
+        out=WaitingOutput(future,out,gap)
+    end
+    if s.casting then
+        out.castPreview=true
+        out.reason="读条结束后重新确认"
+        out.waitSource=nil
+    end
+    if delay or conditional then
+        if not conditional and not out.unknown and not s.gcdEstimated then
+            out.waitRemaining=delay+(out.waitRemaining or 0)
+            if out.waitRemaining>HORIZON then return {reason="等待冷却",move=""} end
+        else out.waitRemaining=nil end
+        out.wait=true
+    end
+    return out
+end
 function ns.Recommend(s,raw,memo)
     local preview=ns.GCDPreviewState(s)
     if preview~=s then raw=ns.Decide(preview) end
-    local out=Recommend(preview,raw,memo)
+    local out=s.spec=="mm" and Marksman(preview) or Recommend(preview,raw,memo)
     local p=out.key and s.spells[out.key]
     if p and out.key~="auto" then
         out.provisional=p.gcdPreview==true
         out.estimated=p.estimated or s.gcdEstimated or (s.gcdKnown==false and out.waitRemaining~=nil)
         out.nativeOnly=s.gcdKnown==false and not out.wait
         if not out.castPreview and s.gcd then
+            out.waitSource=nil
             out.wait=true
             if s.gcd and s.gcdRemaining and p.remaining then out.waitRemaining=math.max(out.waitRemaining or 0,s.gcdRemaining,p.remaining)
             else out.waitRemaining=nil end
             out.waitSource=out.waitRemaining==nil and s.gcd and (p.ownClear==true or p.remaining==0) and "gcd" or nil
+        end
+        if s.spec=="mm" then
+            if s.moving==nil and (out.key=="aimed" or out.key=="sniper") and not p.instant then
+                out.stop=true;out.wait=true;out.reason="确认站定后再施放"
+            end
+            if out.nativeOnly or s.gcdKnown==false or (s.gcd and s.gcdEstimated) then
+                out.wait=true;out.waitRemaining=nil
+            end
         end
         if out.provisional then out.wait=true end
         if out.estimated and out.waitRemaining then out.reason="依施放与基础冷却估算" end

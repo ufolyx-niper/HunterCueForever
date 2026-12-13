@@ -12,8 +12,10 @@ local function Ready(s,k,waiting)
         if not (k=="volley" and p.range==nil and s.ranged==true) then return false end
     end
     if ns.meleeSpell[k] and s.melee~=true then return false end
-    local playerWillStop = s.spec=="mm" and k=="aimed"
-    if ns.castTime[k] and not playerWillStop and s.moving~=false then return false end
+    if ns.castTime[k] and s.moving~=false then
+        local dynamic=s.spec=="mm" and (k=="aimed" or k=="sniper")
+        if not dynamic or (not p.instant and s.moving~=nil) then return false end
+    end
     if k=="raptor" and p.queued~=false then return false end
     return true
 end
@@ -107,7 +109,7 @@ function ns.PolicyAllows(s,k,waiting)
         if s.spec=="sv" then
             if s.weave=="aggressive" then return false end
             floor=conserve and 15 or 0
-        else floor=20 end
+        elseif s.spec~="mm" then floor=20 end
     elseif k=="sniper" then
         if s.spec~="mm" or s.mmSniper==false then return false end
         floor=conserve and 15 or 0
@@ -136,16 +138,26 @@ function ns.BurstReady(s)
     end
     return ready
 end
-function ns.MarkReminderReady(s)
+-- Target coverage and the ability to cast are separate facts.
+function ns.MarkCue(s)
     local p=s.spells and s.spells.mark
-    if s.markReminder=="off" or not s.markReminder or not s.target or s.playerAlive~=true then return false end
-    if not p or p.burstReady~=true or p.range~=true then return false end
-    if s.mark~=false or s.markEstimated or s.markPending or s.markBackoff then return false end
-    if not s.markInCombat and (s.inCombat~=false or s.targetInCombat~=false) then return false end
+    if not p or not s.target or not s.playerAlive or s.markPending or s.scanBlocked then return end
+    if not s.markInCombat and (s.inCombat~=false or s.targetInCombat~=false) then return end
     if s.markReminder=="priority" then
-        return s.classification=="elite" or s.classification=="rareelite" or s.classification=="worldboss"
+        local c=s.classification
+        if c~="elite" and c~="rareelite" and c~="worldboss" and not s.bossTarget then return end
+    elseif s.markReminder~="all" then return end
+    if s.markEstimated or s.mark==nil then return "unknown",false end
+    if s.mark then
+        local left=s.markRemaining
+        if left and left>0 and left<=(s.markLead or 5) then return "soon",false end
+        return
     end
-    return s.markReminder=="all"
+    return "missing",p.burstReady==true and p.range==true and not s.markBackoff and not s.gcd and s.gcdKnown~=false and not s.casting
+end
+function ns.MarkReminderReady(s)
+    local _,ready=ns.MarkCue(s)
+    return ready==true
 end
 function ns.Decide(s)
     local out={reason="等待可用技能",move=""}
@@ -186,7 +198,7 @@ function ns.Decide(s)
         if Pick("arcane","两鹰一奥术 · 奥术阶段") or Pick("hawk","两鹰一奥术 · 雄鹰阶段")
             or Pick("aimed","瞄准填充") then return out end
     elseif s.spec=="mm" then
-        if Pick("arcane","奥术优先") or Pick("aimed","瞄准射击") or Pick("sniper","狙击填充") then return out end
+        if Pick("arcane","奥术优先") or Pick("aimed","瞄准射击") or Pick("sniper","狙击") then return out end
     elseif s.spec=="generic" then
         if Pick("arcane","专精待确认 · 通用远程") or Pick("aimed","专精待确认 · 瞄准") then return out end
     elseif s.spec=="sv" then

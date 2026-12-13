@@ -42,7 +42,7 @@ local function CastInfo(now)
         and ends/1000>now and ends/1000-now<=6 and key and ns.castTime[key] then
         return name,true,key,ends/1000-now,started/1000,castID
     end
-    return name,true
+    return name,true,nil,nil,nil,nil,key
 end
 local function SpellAPI(name,...)
     return Call(C_Spell and C_Spell[name],...)
@@ -338,7 +338,7 @@ local function Aura(key)
         if not readable then unknown=true
         elseif id and ns.byID[id]==key then
             local expires=Num(Field(a,"expirationTime"))
-            return true,expires and math.max(0,expires-Now()) or nil
+            return true,expires and expires>0 and math.max(0,expires-Now()) or nil
         end
     end
     return nil -- bounded/partial enumeration cannot prove absence.
@@ -402,8 +402,8 @@ function ns.Succeeded(unit,guid,id)
     if not sent or sent.key~=key or sent.generation~=ns.generation or now-sent.at>10 then return end
     local target=TargetIdentity()
     if target and target.guid==sent.target then
-        ns.inferred[key]={expires=now+(key=="sting" and 15 or 120),target=target.guid,generation=ns.generation}
         if key=="sting" then
+            ns.inferred[key]={expires=now+15,target=target.guid,generation=ns.generation}
             if sent.retrySafe and ns.db.stingEnabled and not ns.stingConflict then ns.StingCastObserved(now) end
             return
         end
@@ -425,6 +425,7 @@ local function AuraState(key,now,observe)
         return false,false,now<attempt.pauseUntil
     end
     if active~=nil then return active,false,false end
+    if key=="mark" then return nil,false end
     local estimate=ns.inferred[key];local target=TargetIdentity()
     if estimate and target and target.guid==estimate.target and estimate.generation==ns.generation then
         return now<estimate.expires,true
@@ -695,6 +696,11 @@ function ns.Snapshot(observeSting)
     s.burstRacial=db.burstRacial;s.burstRapid=db.burstRapid;s.burstWrath=db.burstWrath
     s.markReminder=db.markReminder;s.markInCombat=db.markInCombat
     s.classification=Call(UnitClassification,"target");s.targetInCombat=Call(UnitAffectingCombat,"target")
+    if s.classification~="worldboss" and db.markReminder=="priority" then
+        for i=1,5 do
+            if Call(UnitIsUnit,"target","boss"..i)==true then s.bossTarget=true;break end
+        end
+    end
     s.inCombat=ns.enteringCombat==true or Call(InCombatLockdown)==true
     local dead=Call(UnitIsDeadOrGhost,"player")
     local feigning=Call(UnitIsFeignDeath,"player")
@@ -706,13 +712,17 @@ function ns.Snapshot(observeSting)
         and Call(UnitIsDeadOrGhost,"target")==false and Call(UnitIsPlayer,"target")==false
         and s.playerAlive
     s.trackingIcon=ns.TrackingIcon(s)
-    local cast,castOK,castKey,castRemaining,castStartedAt,castID=CastInfo(now)
+    local cast,castOK,castKey,castRemaining,castStartedAt,castID,castHint=CastInfo(now)
     local channel,channelOK=Call(UnitChannelInfo,"player")
     s.casting=not castOK or not channelOK or cast~=nil or channel~=nil
     if channelOK and channel==nil and castOK then
-        s.castKey=castKey;s.castRemaining=castRemaining;s.castStartedAt=castStartedAt;s.castID=castID
+        s.castHint=castHint;s.castKey=castKey;s.castRemaining=castRemaining;s.castStartedAt=castStartedAt;s.castID=castID
     end
-    local speed=Num(Call(GetUnitSpeed,"player"));if speed then s.moving=speed>0 end
+    local speed=Num(Call(GetUnitSpeed,"player"));if speed then s.moving=speed>0
+    else
+        local moving=Call(IsPlayerMoving)
+        if type(moving)=="boolean" then s.moving=moving end
+    end
     s.mana=Num(Call(UnitPower,"player",0));s.maxMana=Num(Call(UnitPowerMax,"player",0))
     local _,regen=Pair(GetManaRegen);s.regen=Num(regen)
     s.pet=Call(UnitExists,"pet")==true and Call(UnitIsDeadOrGhost,"pet")==false
@@ -737,7 +747,16 @@ function ns.Snapshot(observeSting)
         local ready,remaining,oom,usable,burstReady,facts=Availability(key,id,gcd,now)
         local burstReason
         if ns.burstOption[key] then burstReady,burstReason=BurstAvailability(key,id,gcd,now,usable,oom) end
-        local range=SpellAPI("IsSpellInRange",id,"target")
+        local range,rangeReadable=SpellAPI("IsSpellInRange",id,"target")
+        if rangeReadable and range==nil and (key=="sniper" or key=="aimed" or key=="arcane" or key=="mark") then
+            local name=SpellAPI("GetSpellName",id)
+            if type(name)=="string" then range=SpellAPI("IsSpellInRange",name,"target") end
+        end
+        if s.spec=="mm" and (key=="aimed" or key=="sniper") then
+            facts.instant=Num(Field(SpellAPI("GetSpellInfo",id),"castTime"))==0
+        end
+        -- Base cooldown ignores talented reductions. Do not sort MM by it.
+        if s.spec=="mm" and facts.estimated then remaining=nil;facts.estimated=nil end
         s.spells[key]={id=id,ready=ready,remaining=remaining,oom=oom,range=range,usable=usable,burstReady=burstReady,burstReason=burstReason,
             queued=Call(IsCurrentSpell,id),cost=Cost(id)}
         for k,v in pairs(facts or {}) do s.spells[key][k]=v end
@@ -749,7 +768,8 @@ function ns.Snapshot(observeSting)
     if s.melee==true then ns.meleeSince=ns.meleeSince or now;s.meleeDwell=now-ns.meleeSince
     else ns.meleeSince=nil end
     s.sinceAuto=ns.lastAuto and now-ns.lastAuto
-    s.mark,s.markEstimated,s.markBackoff=AuraState("mark",now)
+    s.markLead=db.markLead
+    s.mark,s.markEstimated,s.markBackoff,s.markRemaining=AuraState("mark",now)
     local stingActive,stingEstimated,unused,stingRemaining=AuraState("sting",now,observeSting)
     s.sting,s.stingEstimated,s.stingRemaining=stingActive,stingEstimated,stingRemaining
     s.markPending=ns.attempts.mark~=nil and now-ns.attempts.mark.at<2
@@ -797,7 +817,7 @@ function ns.DrawMainCooldown(frame,key,s,out,preview)
             shown=pcall(frame.SetCooldownFromDurationObject,frame,object)
         end
     end
-    if not shown and (out.wait or out.nativeOnly) and not preview and not out.castPreview then
+    if not shown and (out.wait or out.nativeOnly) and not preview and not out.castPreview and not out.stop then
         local object=SpellAPI("GetSpellCooldownDuration",ns.known[key],false)
         if object and frame.SetCooldownFromDurationObject then
             shown=pcall(frame.SetCooldownFromDurationObject,frame,object)
@@ -865,7 +885,6 @@ end
 function ns.SyncStudy()
     studyElapsed=0
     UpdateStudy()
-    if ns.RefreshStudyControls then ns.RefreshStudyControls() end
 end
 local function TickStudy(elapsed)
     if not ns.db.studyLogging and not studyOwned then return end
@@ -912,7 +931,13 @@ function ns.Command(message)
         local s=ns.Snapshot();local count=0;for _ in pairs(ns.known) do count=count+1 end
         Say(ns.version.." / "..s.spec.." / "..s.mode.." / 已学技能组 "..count)
         Say(ns.TargetStatusText())
-        Say("毒蛇日志采样："..ns.StudyStatus())
+        local mark=ns.MarkCue(s)
+        Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or mark=="unknown" and "未确认" or "无提醒").." / 移动 "..tostring(s.moving))
+        for _,key in ipairs({"arcane","aimed","sniper"}) do
+            local p=s.spells[key]
+            if p then Say(ns.SpellName(key).." / 射程 "..tostring(p.range).." / 可用 "..tostring(p.usable)
+                .." / 自身冷却结束 "..tostring(p.ownClear).." / 瞬发 "..tostring(p.instant).." / 同步 "..tostring(p.syncing)) end
+        end
         Say("毒蛇补放提醒："..(s.stingQuietReason or "按原有目标条件判断"))
         Say("强化追踪："..(not ns.db.trackingReminder and "提醒已关闭" or not s.target and "没有有效目标"
             or s.nativeTrackingIcons and "目标类型受限，已交给原生控件显示"
@@ -959,6 +984,9 @@ for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_TARGET_CHA
     "SPELLS_CHANGED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED",
     "UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED","SPELL_UPDATE_COOLDOWN","PLAYER_TOTEM_UPDATE","PLAYER_LOGOUT","ACTIVE_TALENT_GROUP_CHANGED",
     "GROUP_ROSTER_UPDATE","UNIT_PET","MINIMAP_UPDATE_TRACKING","TRAIT_CONFIG_UPDATED","TRAIT_CONFIG_LIST_UPDATED"}) do Register(events.RegisterEvent,event) end
+for _,event in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_INTERRUPTED"}) do
+    Register(events.RegisterUnitEvent,event,"player")
+end
 Register(events.RegisterUnitEvent,"UNIT_SPELLCAST_SENT","player")
 Register(events.RegisterUnitEvent,"UNIT_SPELLCAST_SUCCEEDED","player")
 local function Event(_,event,...)
@@ -980,6 +1008,8 @@ local function Event(_,event,...)
         return
     end
     if not ns.db then return end
+    if event=="PLAYER_TARGET_CHANGED" or event=="UNIT_SPELLCAST_SUCCEEDED" or event=="UNIT_SPELLCAST_START"
+        or event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_INTERRUPTED" then ns.refreshShot=true end
     if event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
         estimatedEnds={};estimatedGCD=nil
     end
@@ -1028,7 +1058,7 @@ local elapsedTotal=0
 events:SetScript("OnUpdate",function(_,elapsed)
     if not ns.db then return end
     TickStudy(elapsed)
-    elapsedTotal=elapsedTotal+elapsed;if elapsedTotal<0.1 then return end;elapsedTotal=0
+    elapsedTotal=elapsedTotal+elapsed;if elapsedTotal<0.1 and not ns.refreshShot then return end;elapsedTotal=0;ns.refreshShot=nil
     local ok=pcall(function()
         local locked=ns.LayoutLockedByCombat()
         if ns.layoutRefreshPending or locked~=ns.lastLayoutLock then

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "1.12.1"
+ns.version = "1.13.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -35,13 +35,14 @@ ns.defaults = {spec="auto", mode="balanced", targets=0, cooldowns=true,
     burstX=-24,burstY=-136,burstDirection="right",groupLayoutVersion=0,burstGlow=true,stingGlow=true,
     visibility="target",layoutVersion=2,displayVersion=2,
     stableRecommendations=true,burstRacial=true,burstRapid=true,burstWrath=true,
-    markReminder="priority",markInCombat=true,
+    markReminder="priority",markInCombat=true,markLead=5,markGlow=true,cueLabels=true,
     stingEnabled=true,stingIdle=false,stingX=140,stingY=-100,stingSize=44,
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}
 ns.optionBounds={mainSize={24,160},burstSize={12,96},burstSpacing={0,40},rowGap={0,80},x={-4000,4000},y={-4000,4000}}
 ns.optionBounds.stingX={-4000,4000};ns.optionBounds.stingY={-4000,4000};ns.optionBounds.stingSize={16,128}
 ns.optionBounds.stingRefreshTime={1,60};ns.optionBounds.stingOpeningHealth={1,10000000}
 ns.optionBounds.burstX={-4000,4000};ns.optionBounds.burstY={-4000,4000}
+ns.optionBounds.markLead={0,15}
 ns.optionBounds.trackingSize={16,64}
 ns.optionBounds.previewFontSize={10,48}
 ns.layoutKeys={"x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide"}
@@ -144,11 +145,14 @@ function ns.MigrateAuxiliary()
     if not ns.scanComplete or ns.scanPending or ns.LayoutLockedByCombat() then return end
     ns.ArrangeAuxiliary(ns.db,ns.known,true);ns.db.auxiliaryLayoutVersion=1
 end
-function ns.GroupLayout(db,count)
+function ns.GroupLayout(db,count,hasMark)
     local size=db.burstSize;local pitch=size+db.burstSpacing
     local span=count>0 and count*size+(count-1)*db.burstSpacing or size
     local dir=db.burstDirection=="left" and -1 or 1
-    return {width=span+size*.4,height=size*1.4,firstOffset=-dir*(span-size)/2,
+    local extra=hasMark and math.max(0,math.min(16,math.max(40-size,math.floor(size*.25)))) or 0
+    local shift=count>1 and extra/2 or 0
+    return {width=span+extra+(size+extra)*.4,height=(size+extra)*1.4,firstOffset=-dir*((span-size)/2+shift),
+        markShift=shift,markSize=size+extra,
         dir=dir,pitch=pitch,size=size,count=count}
 end
 function ns.GroupOrigin(db,known)

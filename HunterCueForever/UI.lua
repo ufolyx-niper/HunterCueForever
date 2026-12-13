@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Icon surface with optional native waiting numbers; no explanatory HUD text.
+-- Icon surface with optional native waiting numbers; optional short action and coverage labels.
 local _,ns=...
 local root,group,mainButton,icon,cd
 local buttons,slots={},{}
@@ -70,6 +70,16 @@ function ns.HideTracking()
     if trackingView then trackingView:Hide() end
     if trackingIcon then trackingIcon:Hide() end
 end
+local names={arcane="奥射",aimed="瞄准",sniper="狙击",volley="乱射",multi="多重",hawk="雄鹰",
+    raptor="猛禽",mongoose="猫鼬",strider="陆行鸟",immolation="献祭",explosive="爆炸"}
+local function Label(owner,anchor)
+    local label=owner:CreateFontString(nil,"OVERLAY","GameFontNormal")
+    local path=label:GetFont()
+    if path then label:SetFont(path,13,"OUTLINE") end
+    label:SetPoint("BOTTOM",anchor,"BOTTOM",0,1)
+    label:Hide()
+    return label
+end
 local function Render()
     if not root then return end
     if ns.RefreshEditControls then ns.RefreshEditControls() end
@@ -84,13 +94,27 @@ local function Render()
     local key=preview and "arcane" or lastOutput.key
     if key=="mark" or key=="sting" or key=="auto" then key=nil end
     mainButton:SetShown(visible and key~=nil);mainButton:EnableMouse(visible and key~=nil and not preview and not lastState.inCombat)
+    local wait=not preview and lastOutput.wait==true
+    local caption=key and names[key]
+    if caption and lastOutput.stop and not preview then caption="停步·"..caption
+    elseif caption and wait and not lastOutput.waitRemaining then caption="待·"..caption end
+    if not key and lastState.target and lastState.playerAlive then
+        caption=lastState.casting and "施法中" or lastState.scanBlocked and "确认中"
+            or lastState.ranged==false and "调距离" or lastState.moving and "移动中" or "等待"
+    end
+    local compact=ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or wait)
+    ns.actionLabel:SetShown(visible and ns.db.cueLabels and caption~=nil and not compact)
+    if caption then
+        ns.actionLabel:SetText(caption)
+        if wait or not key then ns.actionLabel:SetTextColor(1,.84,.38) else ns.actionLabel:SetTextColor(1,1,1) end
+    end
     if key then
         local id=ns.known[key]
         if key~=displayedKey or id~=displayedID or preview~=wasPreview then
             icon:SetTexture(ns.SpellIcon(key));displayedKey=key;displayedID=id
         end
         local seconds=preview and 2 or lastOutput.waitRemaining
-        icon:SetDesaturated(not preview and lastOutput.wait==true and type(seconds)=="number" and seconds>0)
+        icon:SetDesaturated(wait)
         ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
         local showDigits=(preview or lastOutput.wait) and ns.db.previewNumbers and type(seconds)=="number" and seconds>0
         if showDigits then
@@ -116,7 +140,9 @@ local function Render()
     else trackingIcon:Hide() end
     if preview and not wasPreview then root:Raise() end
     wasPreview=preview
-    local ready=ns.BurstReady(lastState);ready.mark=ns.MarkReminderReady(lastState)
+    local ready=ns.BurstReady(lastState);local mark,canMark=ns.MarkCue(lastState)
+    if preview then mark="missing";canMark=true end
+    ready.mark=mark~=nil and (mark~="unknown" or ns.db.cueLabels)
     local enabled={};for _,k in ipairs(slots) do enabled[k]=true end
     for _,k in ipairs(ns.reminderOrder) do
         local b=buttons[k]
@@ -124,7 +150,14 @@ local function Render()
         b:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
         b:SetShown(shown);b:EnableMouse(shown and not preview and not lastState.inCombat)
         if shown then b.icon:SetTexture(ns.SpellIcon(k)) end
-        if ns.burstOption[k] then ns.SetGlow(b,shown and ns.db.burstGlow,b.visualSize or ns.db.burstSize) end
+        if k=="mark" then
+            local soon=mark=="soon"
+            b.icon:SetDesaturated(not canMark and not soon)
+            ns.markLabel:SetShown(shown and ns.db.cueLabels)
+            ns.markLabel:SetText(soon and "|cffffcb47将到期|r" or mark=="unknown" and "|cffcccccc未确认|r"
+                or canMark and "|cffff6666缺印记|r" or "|cffffcc99缺印记|r")
+            ns.SetGlow(b,shown and ns.db.markGlow and (canMark or soon),b.visualSize or ns.db.burstSize)
+        elseif ns.burstOption[k] then ns.SetGlow(b,shown and ns.db.burstGlow,b.visualSize or ns.db.burstSize) end
     end
 end
 function ns.ApplyUI()
@@ -147,15 +180,15 @@ function ns.ApplyUI()
     else trackingIcon:SetPoint("RIGHT",mainButton,"LEFT",-4,0) end
     if not ns.groupDragging then
         slots=ns.ReminderSlots(ns.db,ns.known)
-        local gl=ns.GroupLayout(ns.db,#slots);ns.groupLayout=gl
+        local gl=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark");ns.groupLayout=gl
         local gx,gy=ns.GroupOrigin(ns.db,ns.known)
         local x,y,scale,ax,ay=ns.GroupGeometry(gx,gy,UIParent:GetWidth(),UIParent:GetHeight(),gl)
         ns.groupAppliedX=x;ns.groupAppliedY=y;ns.groupAppliedScale=scale
         group:SetSize(gl.width,gl.height);group:SetScale(scale);group:ClearAllPoints()
         group:SetPoint("CENTER",UIParent,"CENTER",ax,ay)
         for i,k in ipairs(slots) do
-            local b=buttons[k];b.visualSize=gl.size;b:SetSize(gl.size,gl.size);b:ClearAllPoints()
-            b:SetPoint("CENTER",group,"CENTER",gl.firstOffset+gl.dir*(i-1)*gl.pitch,0)
+            local b=buttons[k];b.visualSize=k=="mark" and gl.markSize or gl.size;b:SetSize(b.visualSize,b.visualSize);b:ClearAllPoints()
+            b:SetPoint("CENTER",group,"CENTER",gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0)),0)
         end
     end
     if ns.ApplySting then ns.ApplySting() end
@@ -212,8 +245,12 @@ function ns.CreateUI()
     overlay:SetAllPoints(mainButton)
     overlay:SetFrameLevel(cd:GetFrameLevel()+1)
     overlay:EnableMouse(false)
+    local captionLayer=CreateFrame("Frame",nil,root)
+    captionLayer:SetAllPoints(mainButton);captionLayer:EnableMouse(false)
+    captionLayer:SetFrameLevel(overlay:GetFrameLevel()+1)
+    ns.actionLabel=Label(captionLayer,mainButton)
     local digits=overlay:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
-    digits:SetPoint("CENTER",mainButton,"CENTER")
+    digits:SetPoint("CENTER",mainButton,"CENTER",0,4)
     digits:Hide()
     ns.waitDigits=digits
     cd:SetDrawSwipe(true)
@@ -239,7 +276,12 @@ function ns.CreateUI()
     for _,key in ipairs(ns.reminderOrder) do
         local b=CreateFrame("Button",nil,group);b:RegisterForClicks("RightButtonUp");b:SetScript("OnClick",OpenSettings)
         b.icon=b:CreateTexture(nil,"ARTWORK");b.icon:SetAllPoints(b);b.icon:SetTexCoord(.08,.92,.08,.92)
-        if ns.burstOption[key] then ns.CreateGlow(b,ns.db.burstSize) end
+        ns.CreateGlow(b,ns.db.burstSize)
+        if key=="mark" then
+            local layer=CreateFrame("Frame",nil,b);layer:SetAllPoints(b);layer:EnableMouse(false)
+            layer:SetFrameLevel(b:GetFrameLevel()+3)
+            ns.markLabel=Label(layer,b)
+        end
         b:Hide();buttons[key]=b
     end
     ns.burstButtons=buttons;ns.ApplyUI()
@@ -256,7 +298,7 @@ function ns.ShowError()
     if root then
         root:Hide();group:Hide();mainButton:Hide();ns.waitDigits:Hide();cd:Clear()
         for key,b in pairs(buttons) do
-            b:Hide();if ns.burstOption[key] then ns.SetGlow(b,false,b.visualSize or ns.db.burstSize) end
+            b:Hide();ns.SetGlow(b,false,b.visualSize or ns.db.burstSize)
         end
     end
 end
