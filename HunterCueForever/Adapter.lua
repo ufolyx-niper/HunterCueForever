@@ -410,6 +410,9 @@ function ns.Sent(unit,targetName,guid,id)
         if ns.ClockSent(key,at,ns.family[key]) then
             -- No cast bar will announce this one: the press itself is the action.
             ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=at;ns.lastActionKey=key
+            -- Until the success arrives the game may still report the spell
+            -- and its family as ready: do not offer them meanwhile.
+            for _,member in ipairs(ns.family[key] or {key}) do ns.cooldownCache[member]=nil;ns.fences[member]=at+0.6 end
         end
         -- A request aimed at a differently named unit is not for the current target.
         local current=Call(UnitName,"target")
@@ -1204,7 +1207,10 @@ local function Event(_,event,...)
     if event=="UNIT_SPELLCAST_FAILED" or event=="UNIT_SPELLCAST_FAILED_QUIET" then
         local _,_,id=...
         id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
-        if key then ns.ClockFailed(key,Now());ns.refreshShot=true end
+        if key then
+            if ns.ClockProvisional(key) then for _,member in ipairs(ns.family[key] or {key}) do ns.fences[member]=nil end end
+            ns.ClockFailed(key,Now());ns.refreshShot=true
+        end
     end
     if event=="UNIT_SPELLCAST_START" or event=="UNIT_SPELLCAST_INTERRUPTED" then
         local _,_,id=...

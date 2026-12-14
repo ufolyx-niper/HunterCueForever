@@ -53,7 +53,8 @@ local function Revert(now)
     if not p then return end
     for member,previous in pairs(p.previous) do c.ends[member]=previous or nil end
     c.starts[p.key]=nil
-    if c.gcdEnd>now then c.gcdEnd=now end
+    -- Back to the global cooldown that was running before the press.
+    if c.gcdStart==p.start then c.gcdEnd=p.gcdEnd;c.gcdStart=p.gcdStart end
     c.fuzzyUntil=math.max(c.fuzzyUntil,now+0.3)
 end
 -- A request left for the server. A spell without a cast bar (Multi-Shot)
@@ -62,16 +63,20 @@ end
 -- Returns true when the press was taken provisionally.
 function ns.ClockSent(key,now,members)
     c.fuzzyUntil=math.max(c.fuzzyUntil,now+1)
-    if not LAG[key] or c.provisional then return false end
+    -- Pressed deep inside a global cooldown: the server will most likely
+    -- refuse it. Only a press at the end of one (the queue window) counts.
+    if not LAG[key] or c.provisional or now<c.gcdEnd-0.4 then return false end
+    local start=math.max(now,c.gcdEnd)
+    c.set=c.set or {}
     local previous={}
     for _,member in ipairs(members or {key}) do
         previous[member]=c.ends[member] or false
         local d=ns.ClockDuration(key,member)
-        if d then c.ends[member]=now+LAG[key]+d end
+        if d then c.ends[member]=start+LAG[key]+d;c.set[member]=start end
     end
-    c.provisional={key=key,at=now,previous=previous}
-    c.starts[key]=now
-    if now+GCD>c.gcdEnd then c.gcdEnd=now+GCD;c.gcdStart=now end
+    c.provisional={key=key,at=now,start=start,previous=previous,gcdEnd=c.gcdEnd,gcdStart=c.gcdStart}
+    c.starts[key]=start
+    c.gcdEnd=start+GCD;c.gcdStart=start
     return true
 end
 function ns.ClockProvisional(key) return c.provisional~=nil and c.provisional.key==key end
@@ -81,7 +86,7 @@ end
 -- Called every refresh. Takes back a provisional press that never fired, and
 -- a cast bar that vanished without a success.
 function ns.ClockTick(now,casting)
-    if c.provisional and now-c.provisional.at>1 then Revert(now) end
+    if c.provisional and now-c.provisional.start>1 then Revert(now) end
     local pending=false
     for key in pairs(c.starts) do if not (c.provisional and c.provisional.key==key) then pending=true end end
     if pending and not casting then
@@ -121,8 +126,9 @@ function ns.ClockCast(key,now,members)
         local gap=now-previous
         if gap<(c.learned[key] or configured) and gap>=configured-2 then c.learned[key]=gap end
     end
-    c.last[key]=now
+    c.last[key]=now;c.set=c.set or {}
     for _,member in ipairs(members or {key}) do
+        c.set[member]=now
         local d=ns.ClockDuration(key,member)
         if d then c.ends[member]=now+d;c.unknown=c.unknown or {};c.unknown[member]=nil
         else c.unknown=c.unknown or {};c.unknown[member]=now end
@@ -146,7 +152,9 @@ function ns.ClockCorrect(key,now,left)
     -- shorter than configured. Same bounded correction as in ClockCast.
     local previous,configured=c.last[key],Configured(key,key)
     -- Right after a cast the game may still report the old "finished".
-    if not left and previous and now-previous<0.5 then return end
+    -- That goes for every spell the cast put on cooldown, not only the one cast.
+    local set=c.set and c.set[key]
+    if not left and set and now-set<0.5 then return end
     if not left and previous and configured and (c.ends[key] or 0)>now then
         local gap=now-previous
         if gap<(c.learned[key] or configured) and gap>=configured-2 then c.learned[key]=gap end
