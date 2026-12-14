@@ -410,6 +410,7 @@ function ns.Succeeded(unit,guid,id)
     end
     if (key=="hawk" or key=="arcane") and ns.hawkState and ns.hawkState.lastSuccess
         and now>=ns.hawkState.lastSuccess and now-ns.hawkState.lastSuccess<.15 then return end
+    if key~="auto" and ns.TraceCast then pcall(ns.TraceCast,key,now) end
     RecordShotTimer(key,id,now)
     local isBurst=ns.burstOption[key]~=nil
     for _,k in ipairs(ns.family[key] or {key}) do
@@ -1154,6 +1155,7 @@ events:SetScript("OnUpdate",function(_,elapsed)
         if out.grey and out.remaining and out.remaining>0 then nextShotCheck=s.now+out.remaining end
         ns.UpdateUI(s,out)
         if ns.ProbeTick then pcall(ns.ProbeTick,s) end
+        if ns.TraceIcon then pcall(ns.TraceIcon,s,out) end
     end)
     if not ok then ns.ClearRotation();ns.lastError=true;if ns.ShowError then ns.ShowError() end end
 end)

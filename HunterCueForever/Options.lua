@@ -442,7 +442,7 @@ local function buildAbout(pg)
     addNote(cd,"团本首领战中的冷却读取和补蓝提醒尚未实测。")
 
     cd=pg.section()
-    addToggle(cd,"probe","记录战斗中各项数据是否可读，只保存计数，不保存名字和数值")
+    addToggle(cd,"probe","记录战斗中数据是否可读、主图标变化和出手顺序，不保存名字")
 
     cd=pg.section()
     local row=cd.row(44)

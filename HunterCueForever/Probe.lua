@@ -108,3 +108,54 @@ function ns.ProbeReport()
     if #lines==0 then lines[1]="探测：尚无记录。进入战斗并选中目标后开始累计。" end
     return lines
 end
+
+-- Action trace: what the main icon showed and what the player cast, in order.
+-- A ring of short text lines in the same saved table. Spell keys, times and
+-- flags only: no unit names, GUIDs or chat. Written after the icon has been
+-- decided and never read back by the addon.
+local TRACE_MAX=3000
+local trace={stamped=false,combat=false}
+local function Line(now,kind,...)
+    if not ns.db or not ns.db.probe then return end
+    if type(HunterCueProbe)~="table" then HunterCueProbe={} end
+    local db=HunterCueProbe
+    if type(db.trace)~="table" then db.trace={};db.traceNext=1 end
+    local function Put(text)
+        local i=tonumber(db.traceNext) or 1
+        if i<1 or i>TRACE_MAX then i=1 end
+        db.trace[i]=text;db.traceNext=i%TRACE_MAX+1
+    end
+    if not trace.stamped then
+        trace.stamped=true
+        local ok,stamp=pcall(date,"%Y-%m-%d %H:%M")
+        Put(string.format("%.2f|session|%s|%s",now,tostring(ns.version),ok and type(stamp)=="string" and stamp or "?"))
+    end
+    local parts={string.format("%.2f",now),kind}
+    for i=1,select("#",...) do parts[#parts+1]=tostring((select(i,...))) end
+    Put(table.concat(parts,"|"))
+end
+function ns.TraceCast(key,now)
+    if not trace.combat then return end
+    Line(now,"cast",key)
+end
+function ns.TraceIcon(s,out)
+    local now=s.now
+    local combat=s.inCombat==true
+    if combat~=trace.combat then
+        trace.combat=combat
+        Line(now,combat and "combat" or "leave",s.spec or "?")
+        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil
+    end
+    if not combat then return end
+    local casting=s.casting and (s.castKey or "other") or nil
+    if casting~=trace.casting then trace.casting=casting;Line(now,casting and "bar" or "barend",casting or "") end
+    local moving=s.moving==true
+    if moving~=trace.moving then trace.moving=moving;Line(now,moving and "move" or "stop") end
+    if s.targets~=trace.targets then trace.targets=s.targets;Line(now,"targets",s.targets or "?") end
+    local shown=(out.key or out.text or "none").."|"..(out.key and (out.grey and "grey" or "colour") or "-")
+    if shown~=trace.shown then
+        trace.shown=shown
+        Line(now,"icon",shown,out.mask or "-",type(out.remaining)=="number" and string.format("%.1f",out.remaining) or "-",
+            s.gcd==true and "gcd" or s.gcd==false and "free" or "?",s.target and "target" or "notarget")
+    end
+end
