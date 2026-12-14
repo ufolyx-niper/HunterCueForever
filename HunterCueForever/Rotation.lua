@@ -105,14 +105,14 @@ function ns.Rotate(s,memo)
     -- shown during the cast stays when it lands.
     local base=table.concat({s.generation or 0,s.spec or "",tostring(s.mmSniper),tostring(s.aoeVolley),s.targetsManual or 0},"|")
     local act=(s.actionSerial or 0).."|"..(s.casting and tostring(s.castID or s.castStartedAt) or "")
-    if m.base~=base then m.base=base;m.pin=nil end
+    if m.base~=base then m.base=base;m.pin=nil;m.hold=nil end
     if m.act~=act then
         local pin=m.pin
         if pin and pin.castKey and not s.casting and s.actionSerial==pin.serial then
             -- The cast bar is gone and its success event has not arrived yet.
         elseif pin and pin.castKey and not s.casting and s.lastActionKey==pin.castKey and s.actionSerial==pin.serial+1 then pin.castKey=nil
         else m.pin=nil end
-        m.act=act
+        m.act=act;m.hold=nil
     end
     if s.gcd or s.casting then m.busySince=m.busySince or now else m.busySince=nil end
     local order=ns.RotationOrder(s)
@@ -139,6 +139,8 @@ function ns.Rotate(s,memo)
     end
     local held=m.pin and m.pin.key
     if held and facts[held]==nil then facts[held]=Facts(s,held,m) or false end
+    local kept=m.hold and m.hold.key
+    if kept and facts[kept]==nil then facts[kept]=Facts(s,kept,m) or false end
     local function Colour(k,pinned)
         local f=facts[k]
         if not f or casting[k] or synced[k] or f.estimated or not f.left then return false end
@@ -163,9 +165,19 @@ function ns.Rotate(s,memo)
         -- While the player cannot act (global cooldown or a cast), what is
         -- shown does not change. Once free to act, the shown spell gives way
         -- only to one earlier in the priority list.
+        -- Busy: whatever was shown after the last action stays, colour or
+        -- grey, for as long as the spell exists at all.
+        local hold=m.hold
+        if T>0 and hold and s.spells[hold.key] and (hold.grey or (m.pin and m.pin.key==hold.key)) then
+            if not hold.grey then
+                facts[hold.key]=facts[hold.key] or {left=0}
+                return Output(hold.key)
+            end
+            local f=facts[hold.key]
+            return {key=hold.key,grey=true,remaining=f and f.left and f.left>EPS and f.left or nil}
+        end
         local pin=m.pin
         local held=pin and Colour(pin.key,true)
-        if held and T>0 then return Output(pin.key) end
         local first
         for _,k in ipairs(order) do
             if (held and k==pin.key) or Colour(k) then first=k;break end
@@ -173,10 +185,11 @@ function ns.Rotate(s,memo)
         if held then
             local listed=false
             for _,k in ipairs(order) do if k==pin.key then listed=true end end
-            if not first or not listed or first==pin.key then return Output(pin.key) end
+            -- One redirect per action, and only to an earlier spell.
+            if not first or not listed or first==pin.key or pin.redirected then return Output(pin.key) end
         end
         if first then
-            m.pin={key=first,castKey=s.casting and s.castKey or nil,serial=s.actionSerial or 0};m.grey=nil
+            m.pin={key=first,castKey=s.casting and s.castKey or nil,serial=s.actionSerial or 0,redirected=held or nil};m.grey=nil
             return Output(first)
         end
         m.pin=nil
@@ -201,7 +214,12 @@ function ns.Rotate(s,memo)
         if unknown then m.grey=unknown;return {key=unknown,grey=true} end
     end
     local out=Pick()
-    if out then m.last=out;return out end
+    if out then
+        m.last=out
+        if T>0 then m.hold=m.hold or {key=out.key,grey=out.grey==true} else m.hold=nil end
+        return out
+    end
+    m.hold=nil
     m.grey=nil
     -- Right after a cast the cooldown read may lag and nothing can be judged.
     -- Keep the same spell on screen, grey: it is not known to be castable.

@@ -288,7 +288,7 @@ local function Availability(key,id,gcd,now)
             end
         elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
     end
-    if main and gcd.clock and not facts.predicted then
+    if main and gcd.clock and not facts.predicted and not facts.syncing then
         if facts.ownClear==true then ns.ClockCorrect(key,now,nil)
         elseif facts.ownActive and remaining and not facts.estimated then ns.ClockCorrect(key,now,remaining) end
     end
@@ -407,8 +407,14 @@ function ns.Sent(unit,targetName,guid,id)
     local key=ns.byID[id]
     if key and key~="auto" and not ns.burstOption[key] then
         local at=Now()
-        ns.ClockSent(key,at)
-        ns.sentCasts[guid]={key=key,at=at,generation=ns.generation,name=targetName}
+        if ns.ClockSent(key,at,ns.family[key]) then
+            -- No cast bar will announce this one: the press itself is the action.
+            ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=at;ns.lastActionKey=key
+        end
+        -- A request aimed at a differently named unit is not for the current target.
+        local current=Call(UnitName,"target")
+        local elsewhere=type(targetName)=="string" and type(current)=="string" and targetName~=current
+        ns.sentCasts[guid]={key=key,at=at,generation=ns.generation,name=targetName,elsewhere=elsewhere}
         local n=0;for k,v in pairs(ns.sentCasts) do n=n+1;if at-v.at>10 or n>16 then ns.sentCasts[k]=nil end end
         if ns.TraceEvent then pcall(ns.TraceEvent,"sent",key,at) end
     end
@@ -442,6 +448,7 @@ function ns.Succeeded(unit,guid,id)
     if key~="auto" and ns.TraceCast then pcall(ns.TraceCast,key,now) end
     RecordShotTimer(key,id,now)
     local isBurst=ns.burstOption[key]~=nil
+    local provisional=ns.ClockProvisional(key)
     if not isBurst and key~="auto" then ns.ClockCast(key,now,ns.family[key]) end
     for _,k in ipairs(ns.family[key] or {key}) do
         ns.cooldownCache[k]=nil;ns.fences[k]=now+(isBurst and 1 or 0.25)
@@ -449,7 +456,9 @@ function ns.Succeeded(unit,guid,id)
     end
     if isBurst then ns.lastBurstAt=now
     elseif key~="auto" then
-        ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=now
+        -- A provisional press was already counted as the action when it was sent.
+        if not provisional then ns.actionSerial=(ns.actionSerial or 0)+1 end
+        ns.lastActionAt=now
         ns.lastActionKey=(key~="mark" and key~="sting") and key or nil -- Independent monitors never occupy the spent main icon.
     end
     if key=="hawk" or key=="arcane" then
@@ -461,7 +470,7 @@ function ns.Succeeded(unit,guid,id)
         -- selection only, and only for a cast that was sent during it.
         local out=ns.sentCasts[guid]
         local name=Call(UnitName,"target")
-        if out and out.key=="mark" and out.generation==ns.generation and now-out.at<=10
+        if out and out.key=="mark" and not out.elsewhere and out.generation==ns.generation and now-out.at<=10
             and not (type(out.name)=="string" and type(name)=="string" and out.name~=name) then
             ns.markSelection={generation=ns.generation,expires=now+MARK_DURATION}
         end
@@ -926,6 +935,7 @@ function ns.Snapshot(observeSting)
         local moving=Call(IsPlayerMoving)
         if type(moving)=="boolean" then s.moving=moving end
     end
+    ns.ClockTick(now,s.casting)
     s.mana=Num(Call(UnitPower,"player",0));s.maxMana=Num(Call(UnitPowerMax,"player",0))
     local _,regen=Pair(GetManaRegen);s.regen=Num(regen)
     s.pet=Call(UnitExists,"pet")==true and Call(UnitIsDeadOrGhost,"pet")==false
@@ -1163,7 +1173,7 @@ for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_TARGET_CHA
     "SPELLS_CHANGED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED",
     "UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED","SPELL_UPDATE_COOLDOWN","PLAYER_TOTEM_UPDATE","PLAYER_LOGOUT","ACTIVE_TALENT_GROUP_CHANGED",
     "GROUP_ROSTER_UPDATE","UNIT_PET","MINIMAP_UPDATE_TRACKING","TRAIT_CONFIG_UPDATED","TRAIT_CONFIG_LIST_UPDATED"}) do Register(events.RegisterEvent,event) end
-for _,event in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_INTERRUPTED"}) do
+for _,event in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_INTERRUPTED","UNIT_SPELLCAST_FAILED","UNIT_SPELLCAST_FAILED_QUIET"}) do
     Register(events.RegisterUnitEvent,event,"player")
 end
 Register(events.RegisterUnitEvent,"UNIT_SPELLCAST_SENT","player")
@@ -1191,13 +1201,18 @@ local function Event(_,event,...)
     if event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
         estimatedEnds={};estimatedGCD=nil;ns.ClockReset()
     end
+    if event=="UNIT_SPELLCAST_FAILED" or event=="UNIT_SPELLCAST_FAILED_QUIET" then
+        local _,_,id=...
+        id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
+        if key then ns.ClockFailed(key,Now());ns.refreshShot=true end
+    end
     if event=="UNIT_SPELLCAST_START" or event=="UNIT_SPELLCAST_INTERRUPTED" then
         local _,_,id=...
         id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
         local at=Now()
         if event=="UNIT_SPELLCAST_START" then
             if key and key~="auto" and not ns.burstOption[key] then ns.ClockStart(key,at) end
-        else ns.ClockInterrupt(key,at) end
+        else ns.ClockInterrupt(key,at);ns.ClockFailed(key,at) end
         if ns.TraceEvent then pcall(ns.TraceEvent,event=="UNIT_SPELLCAST_START" and "start" or "fail",key or "other",at) end
     end
     if trackingTalentEvents[event] then clockConfigAt=nil end

@@ -48,7 +48,58 @@ function ns.ClockFuzzy(now,key)
     local e=key and c.ends[key]
     return now<c.gcdEnd+0.3 or now<c.fuzzyUntil or (e~=nil and now>=e-0.05 and now<e+0.3)
 end
-function ns.ClockSent(key,now) c.fuzzyUntil=math.max(c.fuzzyUntil,now+1) end
+local function Revert(now)
+    local p=c.provisional;c.provisional=nil
+    if not p then return end
+    for member,previous in pairs(p.previous) do c.ends[member]=previous or nil end
+    c.starts[p.key]=nil
+    if c.gcdEnd>now then c.gcdEnd=now end
+    c.fuzzyUntil=math.max(c.fuzzyUntil,now+0.3)
+end
+-- A request left for the server. A spell without a cast bar (Multi-Shot)
+-- counts as pressed from here: its global cooldown and cooldown start now,
+-- provisionally, and are taken back if no success follows.
+-- Returns true when the press was taken provisionally.
+function ns.ClockSent(key,now,members)
+    c.fuzzyUntil=math.max(c.fuzzyUntil,now+1)
+    if not LAG[key] or c.provisional then return false end
+    local previous={}
+    for _,member in ipairs(members or {key}) do
+        previous[member]=c.ends[member] or false
+        local d=ns.ClockDuration(key,member)
+        if d then c.ends[member]=now+LAG[key]+d end
+    end
+    c.provisional={key=key,at=now,previous=previous}
+    c.starts[key]=now
+    if now+GCD>c.gcdEnd then c.gcdEnd=now+GCD;c.gcdStart=now end
+    return true
+end
+function ns.ClockProvisional(key) return c.provisional~=nil and c.provisional.key==key end
+function ns.ClockFailed(key,now)
+    if c.provisional and (not key or c.provisional.key==key) then Revert(now) end
+end
+-- Called every refresh. Takes back a provisional press that never fired, and
+-- a cast bar that vanished without a success.
+function ns.ClockTick(now,casting)
+    if c.provisional and now-c.provisional.at>1 then Revert(now) end
+    local pending=false
+    for key in pairs(c.starts) do if not (c.provisional and c.provisional.key==key) then pending=true end end
+    if pending and not casting then
+        c.barGone=c.barGone or now
+        if now-c.barGone>0.3 then
+            local owned=false
+            for key,at in pairs(c.starts) do
+                if not (c.provisional and c.provisional.key==key) then
+                    if at==c.gcdStart then owned=true end
+                    c.starts[key]=nil
+                end
+            end
+            -- Only the global cooldown that this vanished cast started is refunded.
+            if owned and c.gcdEnd>now then c.gcdEnd=now end
+            c.barGone=nil
+        end
+    else c.barGone=nil end
+end
 function ns.ClockStart(key,now)
     c.starts[key]=now
     if now+GCD>c.gcdEnd then c.gcdEnd=now+GCD;c.gcdStart=now end
@@ -60,6 +111,7 @@ function ns.ClockInterrupt(key,now)
 end
 function ns.ClockCast(key,now,members)
     local started=c.starts[key];c.starts[key]=nil
+    if c.provisional and c.provisional.key==key then c.provisional=nil end
     if not (started and now-started<=6) then started=now-(LAG[key] or 0) end
     if started+GCD>c.gcdEnd then c.gcdEnd=started+GCD;c.gcdStart=started end
     -- Seen only from above: a real cooldown is never longer than the gap
@@ -93,6 +145,8 @@ function ns.ClockCorrect(key,now,left)
     -- Read as finished while the clock still counts: the real cooldown is
     -- shorter than configured. Same bounded correction as in ClockCast.
     local previous,configured=c.last[key],Configured(key,key)
+    -- Right after a cast the game may still report the old "finished".
+    if not left and previous and now-previous<0.5 then return end
     if not left and previous and configured and (c.ends[key] or 0)>now then
         local gap=now-previous
         if gap<(c.learned[key] or configured) and gap>=configured-2 then c.learned[key]=gap end
