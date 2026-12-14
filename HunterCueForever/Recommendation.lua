@@ -302,6 +302,28 @@ local function Marksman(s,memo)
     end
     return out
 end
+-- A missing dedicated GCD signal must not turn every ready shot gray.
+-- Use only this spell's full cooldown, never the ignore-GCD clock alone.
+local function VerifiedNow(s,p,out)
+    if s.spec~="mm" or s.gcdKnown~=false or s.gcd or s.casting or out.wait or out.provisional then return false end
+    if out.key~="arcane" and out.key~="aimed" and out.key~="sniper" and out.key~="multi" then return false end
+    if not s.now or not p.sampledAt or p.sampledAt~=s.now or p.combinedActive~=false or p.ownClear~=true
+        or not p.ready or not p.usable or p.oom~=false or p.range~=true or p.blocked or p.syncing then return false end
+    if s.selectionBlockedUntil and s.now<s.selectionBlockedUntil then return false end
+    if s.lastActionAt and p.sampledAt-s.lastActionAt<.25 then return false end
+    return ns.ChoiceValid(s,out.key,false)
+end
+ns.waitText={stop="停步",cast="预告",sync="同步",gcd="公共冷却",own="冷却",unknown="核对",plan="等候",conditional="预判"}
+local function WaitCode(s,p,out)
+    if out.stop then return "stop" end
+    if out.castPreview or s.casting then return "cast" end
+    if s.now and ((s.selectionBlockedUntil and s.now<s.selectionBlockedUntil) or (s.lastActionAt and s.now-s.lastActionAt<.25)) then return "sync" end
+    if out.provisional then return "conditional" end
+    if p.ownActive and not out.unknown and out.waitRemaining and not s.gcd then return "plan" end
+    if p.ownActive then return "own" end
+    if s.gcd then return "gcd" end
+    return "unknown"
+end
 function ns.Recommend(s,raw,memo)
     local preview=ns.GCDPreviewState(s)
     if preview~=s then raw=ns.Decide(preview) end
@@ -310,7 +332,8 @@ function ns.Recommend(s,raw,memo)
     if p and out.key~="auto" then
         out.provisional=p.gcdPreview==true
         out.estimated=out.estimated or p.estimated or s.gcdEstimated or (s.gcdKnown==false and out.waitRemaining~=nil)
-        out.nativeOnly=s.gcdKnown==false and not out.wait
+        out.verifiedNow=VerifiedNow(s,p,out)
+        out.nativeOnly=s.gcdKnown==false and not out.wait and not out.verifiedNow
         if not out.castPreview and s.gcd then
             out.waitSource=nil
             out.wait=true
@@ -323,11 +346,12 @@ function ns.Recommend(s,raw,memo)
                 out.stop=true;out.wait=true;out.reason="找空档停步，站定后施放"
                 if out.waitRemaining and out.waitRemaining<=EPS then out.waitRemaining=nil end
             end
-            if out.nativeOnly or s.gcdKnown==false or (s.gcd and s.gcdEstimated and not out.comparison) then
+            if (s.gcdKnown==false and not out.verifiedNow) or (s.gcd and s.gcdEstimated and not out.comparison) then
                 out.wait=true;out.waitRemaining=nil
             end
         end
         if out.provisional then out.wait=true end
+        if out.wait then out.waitCode=WaitCode(s,p,out) end
         if out.estimated and out.waitRemaining then out.reason="依施放记录估算，等待确认" end
     end
     return out

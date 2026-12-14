@@ -98,14 +98,23 @@ local function Render()
     local wait=not preview and lastOutput.wait==true
     local caption=key and names[key]
     if caption and lastOutput.stop and not preview then caption="停步"..caption
-    elseif caption and wait and not lastOutput.waitRemaining then caption="待·"..caption end
+    elseif caption and wait and not lastOutput.waitRemaining then
+        local code=lastOutput.waitCode
+        local reason=ns.waitText[code] or "核对"
+        if code=="gcd" then caption=reason
+        elseif code=="own" then caption=caption..reason
+        else caption=reason..caption end
+    end
     if not key and lastState.target and lastState.playerAlive then
         caption=lastOutput.tooLate and "即将结束" or lastState.casting and "施法中" or lastState.scanBlocked and "确认中"
             or lastState.ranged==false and "调距离" or lastState.moving and "移动中" or "等待"
     end
-    local compact=(preview or not lastOutput.stop) and ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or wait)
+    local compact=ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or (not lastOutput.stop and wait and lastOutput.waitRemaining and lastOutput.waitRemaining>0))
     ns.actionLabel:SetShown(visible and ns.db.cueLabels and caption~=nil and not compact)
     if caption then
+        if ns.db.mainSize<44 and key and wait and not lastOutput.waitRemaining then
+            caption=lastOutput.waitCode=="gcd" and "公冷" or ns.waitText[lastOutput.waitCode] or "核对"
+        end
         ns.actionLabel:SetText(caption)
         if wait or not key then ns.actionLabel:SetTextColor(1,.84,.38) else ns.actionLabel:SetTextColor(1,1,1) end
     end

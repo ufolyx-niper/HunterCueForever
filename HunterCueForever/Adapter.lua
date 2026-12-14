@@ -251,7 +251,13 @@ local function Availability(key,id,gcd,now)
             gcdOnly=cache and cache.id==id and now-cache.stamp<=2 and cache.gcd==true or false
         end
     end
-    local facts={observedCD=cd.active and not gcdOnly and cd.rate==1 and cd.duration or nil,ownDuration=object,syncing=ns.fences[key]~=nil and now<ns.fences[key]}
+    local combined=cd.active
+    if main and gcd.active==nil then
+        local _,clear,seconds=Duration(id,false)
+        if clear==false or (seconds and seconds>0) then combined=true
+        elseif clear==true and combined==nil then combined=false end
+    end
+    local facts={combinedActive=combined,sampledAt=now,observedCD=cd.active and not gcdOnly and cd.rate==1 and cd.duration or nil,ownDuration=object,syncing=ns.fences[key]~=nil and now<ns.fences[key]}
     if zero==true then remaining=0;gcdOnly=gcd.active==true;facts.ownClear=true;facts.ownActive=false
     elseif zero==false then
         facts.ownClear=false;facts.ownActive=true
@@ -260,7 +266,7 @@ local function Availability(key,id,gcd,now)
         remaining=ownRemaining or (not gcdOnly and remaining or nil);gcdOnly=false
     else
         if ownRemaining then remaining=ownRemaining end
-        if gcdOnly or cd.active==false then facts.ownClear=true;facts.ownActive=false
+        if gcdOnly or combined==false then facts.ownClear=true;facts.ownActive=false
         elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
     end
     local estimate=estimatedEnds[key]
@@ -453,6 +459,25 @@ function ns.ResetTargets(hard)
     ns.targetScan=nil
     if hard~=false then ns.targetEstimate=ns.TargetEstimator and ns.TargetEstimator.New() or nil end
 end
+-- Native Forever uses GetUnit/unitToken on the base. Some layouts
+-- expose a legacy token on the unit frame. Read one token per plate.
+local function PlateUnit(plate)
+    if type(plate)~="table" or Call(Field(plate,"IsForbidden"),plate)==true then return end
+    local function Valid(v)
+        if type(v)=="string" and v:match("^nameplate%d+$") then return v end
+    end
+    local unit=Valid(Call(Field(plate,"GetUnit"),plate)) or Valid(Field(plate,"unitToken"))
+        or Valid(Field(plate,"namePlateUnitToken"))
+    if unit then return unit end
+    for _,key in ipairs({"UnitFrame","unitFrame"}) do
+        local child=Field(plate,key)
+        if type(child)=="table" and Call(Field(child,"IsForbidden"),child)~=true then
+            unit=Valid(Field(child,"namePlateUnitToken")) or Valid(Field(child,"unitToken"))
+                or Valid(Field(child,"unit")) or Valid(Field(child,"displayedUnit"))
+            if unit then return unit end
+        end
+    end
+end
 local function TargetScan(probes,checkIsolation)
     local result={count=0,unknown=0,calls=0,reason="未确认当前目标的姓名板"}
     local plates=Call(C_NamePlate and C_NamePlate.GetNamePlates)
@@ -460,18 +485,33 @@ local function TargetScan(probes,checkIsolation)
     local size=Num(Call(function() return #plates end))
     if not size or size<0 then result.reason="姓名板列表不可读";return result end
     local units,seen={},{};local anchor
+    local targetPlate=Call(C_NamePlate.GetNamePlateForUnit,"target")
+    local matchedPlate=false
     result.partial=size>80
     for i=1,math.min(size,80) do
-        local plate=Field(plates,i);local unit=Field(plate,"namePlateUnitToken")
-        if type(unit)~="string" or not unit:match("^nameplate%d+$") then
-            result.reason="姓名板单位不可读";return result
-        end
-        if not seen[unit] then
-            seen[unit]=true;units[#units+1]=unit
-            if Call(UnitIsUnit,unit,"target")==true then anchor=unit end
+        local plate=Field(plates,i)
+        local matches=type(plate)=="table" and rawequal(plate,targetPlate)
+        local unit=PlateUnit(plate)
+        if not unit then
+            result.partial=true;result.unknown=result.unknown+1
+            if matches then matchedPlate=true end
+        else
+            if not seen[unit] then seen[unit]=true;units[#units+1]=unit end
+            local same=Call(UnitIsUnit,unit,"target")
+            if same==true or (same==nil and matches) then anchor=unit end
         end
     end
-    if not anchor then return result end
+    if not anchor and matchedPlate then
+        -- Avoid double counting an alias when comparison itself is restricted.
+        anchor="target"
+        for i=#units,1,-1 do
+            if Call(UnitIsUnit,units[i],"target")~=false then table.remove(units,i) end
+        end
+    end
+    if not anchor then
+        if result.partial then result.reason="当前目标姓名板未确认，部分单位不可读" end
+        return result
+    end
     local own={"player"};local team={}
     if Call(UnitExists,"pet")==true then own[#own+1]="pet" end
     local raid=Call(IsInRaid)
@@ -517,9 +557,34 @@ local function TargetScan(probes,checkIsolation)
         if unknown then return nil end
         return false
     end
+    -- A restricted threat result is not positive evidence. Require a
+    -- separately readable group victim, and share the threat-call budget.
+    local function Victim(unit)
+        local victim=unit.."target"
+        if result.calls>=512 then result.partial=true;return false end
+        result.calls=result.calls+1
+        local member=UnitPlayerOrPetInParty
+        if raid then member=UnitPlayerOrPetInRaid end
+        if Call(member,victim)==true then
+            result.victims=(result.victims or 0)+1;return true
+        end
+        for _,members in ipairs({own,team}) do
+            for _,who in ipairs(members) do
+                if result.calls>=512 then result.partial=true;return false end
+                result.calls=result.calls+1
+                if Call(UnitIsUnit,victim,who)==true then
+                    result.victims=(result.victims or 0)+1;return true
+                end
+            end
+        end
+        return false
+    end
     if Eligible(anchor)~=true then result.reason="当前目标范围或交战状态未确认";return result end
     local a=Threat(anchor,own)
-    if a~=true then a=Threat(anchor,team) end
+    if a~=true then
+        local other=Threat(anchor,team)
+        a=other==true or ((a==nil or other==nil) and Victim(anchor))
+    end
     if a~=true then result.reason="未确认当前目标与本队交战";return result end
     result.count=1;result.valid=true;result.reason="已确认交战目标（估算）"
     local pending={}
@@ -538,7 +603,7 @@ local function TargetScan(probes,checkIsolation)
     end
     for i,p in ipairs(pending) do
         local threat=Threat(p.unit,team)
-        if threat==true then result.count=result.count+1
+        if threat==true or ((threat==nil or p.unknown) and Victim(p.unit)) then result.count=result.count+1
         elseif threat==nil or p.unknown then result.unknown=result.unknown+1 end
         if result.count>=6 then return result end
         if result.calls>=512 then
@@ -568,7 +633,9 @@ function ns.EffectiveTargets(s)
     if not s.inCombat or not s.target or s.targetInCombat~=true or s.scanBlocked or (s.ranged~=true and s.melee~=true) then
         ns.targetScan=nil
         T.Suspend(ns.targetEstimate,s.now)
-        ns.targetStatus={count=0,effective=1,reason="当前目标、交战或射程未确认，回退单体"};return 1
+        local reason=not s.target and (s.targetReason or "目标无效") or not s.inCombat and "玩家未进入战斗"
+            or s.targetInCombat~=true and "目标交战未确认" or s.scanBlocked and "技能扫描中" or "目标射程未确认"
+        ns.targetStatus={count=0,effective=1,reason=reason.."，回退单体"};return 1
     end
     local probes={};local ranged=ns.known.arcane or ns.known.auto
     if ranged then probes[#probes+1]=ranged end
@@ -590,7 +657,7 @@ function ns.TargetStatusText()
     local t=ns.targetStatus or {count=0,effective=1,reason="等待采样"}
     return (ns.db.targets==0 and "自动估算" or "手动").." / 确认 "..t.count..(t.count>=6 and "+" or "")
         .." / 当前策略 "..t.effective.." / "..t.reason
-        ..((t.unknown or 0)>0 and " / 未确认 "..t.unknown or "")..(t.partial and " / 部分采样" or "")
+        ..((t.unknown or 0)>0 and " / 未确认 "..t.unknown or "")..(t.partial and " / 部分采样" or "")..(t.victims and " / 正在攻击本队 "..t.victims or "")
 end
 -- Creature type ID -> hunter tracking spell ID. Read the active build independently
 -- of the rotation profile, since MM and BM hunters can purchase Survival talents.
@@ -798,9 +865,16 @@ function ns.Snapshot(observeSting)
     -- PLAYER_DEAD is authoritative. A snapshot cannot distinguish Feign Death
     -- when the dedicated predicate is missing or protected, so retain history.
     if dead==true and feigning==false then ns.ResetHawks(0);s.hawks={};s.hawkPhase=0 end
-    s.target=Call(UnitExists,"target")==true and Call(UnitCanAttack,"player","target")==true
-        and Call(UnitIsDeadOrGhost,"target")==false and Call(UnitIsPlayer,"target")==false
-        and s.playerAlive
+    local exists=Call(UnitExists,"target")
+    local down=Call(UnitIsDeadOrGhost,"target")
+    local human=Call(UnitIsPlayer,"target")
+    local attack=Call(UnitCanAttack,"player","target")
+    if not s.playerAlive then s.targetReason="玩家未存活或假死"
+    elseif exists~=true then s.targetReason=exists==false and "未选目标" or "目标存在状态未知"
+    elseif down~=false then s.targetReason=down and "目标已死亡" or "目标生死未知"
+    elseif human~=false then s.targetReason=human and "目标是玩家" or "目标类型未知"
+    elseif attack~=true then s.targetReason=attack==false and "目标不可攻击" or "攻击资格未知" end
+    s.target=s.targetReason==nil
     s.trackingIcon=ns.TrackingIcon(s)
     local cast,castOK,castKey,castRemaining,castStartedAt,castID,castHint=CastInfo(now)
     local channel,channelOK=Call(UnitChannelInfo,"player")
@@ -923,7 +997,8 @@ function ns.DrawMainCooldown(frame,key,s,out,preview)
         end
     end
     if not shown then frame:Clear() end
-    frame:SetHideCountdownNumbers(not (ns.db.previewNumbers and shown and not remaining and (out.wait or out.nativeOnly)))
+    local compactLabel=ns.db.cueLabels and ns.db.mainSize<44 and out.wait and not remaining
+    frame:SetHideCountdownNumbers(not (not compactLabel and ns.db.previewNumbers and shown and not remaining and (out.wait or out.nativeOnly)))
     return numeric
 end
 function ns.SavePosition(x,y)
@@ -991,6 +1066,48 @@ local function TickStudy(elapsed)
     -- Querying LoggingCombat is itself rate-limited, shared across addons.
     if studyElapsed>=12 then ns.SyncStudy() end
 end
+-- Diagnostics only: no GUID, name, native object, or persisted combat record.
+local lastValid
+local function Yes(v)
+    if v==nil then return "未知" end
+    return v and "是" or "否"
+end
+local function Clocks(s)
+    return "公共冷却 "..(s.gcdKnown and (s.gcd and "进行中" or "已结束") or "未知")
+        .." / 施法中 "..Yes(s.casting).." / 移动 "..Yes(s.moving)
+end
+local function ShotText(s,key)
+    local p=s.spells[key]
+    if not p or p.missing then return ns.SpellName(key).." 未学或未识别" end
+    local cd=p.combinedActive==nil and "未知" or p.combinedActive and "进行中" or "已结束"
+    return ns.SpellName(key).." / 射程内 "..Yes(p.range).." / 可用 "..Yes(p.usable)
+        .." / 自身冷却结束 "..Yes(p.ownClear).." / 含公共冷却 "..cd.." / 同步 "..Yes(p.syncing)
+        ..(p.instant~=nil and (" / 瞬发 "..Yes(p.instant)) or "")
+end
+local function CueText(out)
+    return (out.key and out.key~="auto" and ns.SpellName(out.key) or "未确认")
+        ..(out.waitCode and " / "..ns.waitText[out.waitCode] or out.verifiedNow and " / 完整冷却已结束" or "")
+end
+local function Remember(s,out)
+    if not s.target or not s.inCombat then
+        if lastValid and s.now-lastValid.at>15 then lastValid=nil end
+        return
+    end
+    -- Keep only small, sanitized scalar fields. Format strings on demand.
+    local v=lastValid or {spells={arcane={},multi={}}}
+    v.at=s.now;v.gcdKnown=s.gcdKnown;v.gcd=s.gcd;v.moving=s.moving;v.casting=s.casting
+    v.key=out.key;v.waitCode=out.waitCode;v.verifiedNow=out.verifiedNow
+    if v.scan~=ns.targetStatus then v.scan=ns.targetStatus;v.targets=ns.TargetStatusText() end
+    for key,data in pairs(v.spells) do
+        local p=s.spells[key]
+        data.missing=not p
+        if p then
+            data.range=p.range;data.usable=p.usable;data.ownClear=p.ownClear
+            data.combinedActive=p.combinedActive;data.syncing=p.syncing;data.instant=p.instant
+        end
+    end
+    lastValid=v
+end
 function ns.Command(message)
     if not ns.db then Say("需要 Forever 客户端上的猎人角色。");return end
     local cmd,arg=message:lower():match("^%s*(%S*)%s*(.-)%s*$")
@@ -1028,15 +1145,23 @@ function ns.Command(message)
     elseif cmd=="hawks" then ns.ReadHawkSlots(nil,true);ns.HawkStatus();return
     elseif cmd=="status" then
         local s=ns.Snapshot();local count=0;for _ in pairs(ns.known) do count=count+1 end
-        Say(ns.version.." / "..s.spec.." / "..s.mode.." / 已学技能组 "..count)
+        Say(ns.version.." / "..(ns.specNames[s.spec] or "通用").." / "..ns.modeNames[s.mode].." / 已学技能组 "..count)
         Say(ns.TargetStatusText())
+        Say(Clocks(s))
+        if not s.target then
+            Say(s.targetReason.."，当前射程无法判断")
+            local age=lastValid and s.now-lastValid.at
+            if age and age>=0 and age<=15 then
+                Say(string.format("上次有效目标（%.1f 秒前） ",age)..lastValid.targets)
+                Say(Clocks(lastValid).." / 提示 "..CueText(lastValid))
+                Say(ShotText(lastValid,"arcane"));Say(ShotText(lastValid,"multi"))
+            end
+        end
         if ns.ManaStatus then Say("团本补蓝 "..ns.ManaStatus()) end
         local mark=ns.MarkCue(s)
-        Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or mark=="unknown" and "未确认" or "无提醒").." / 移动 "..tostring(s.moving))
-        for _,key in ipairs({"arcane","aimed","sniper"}) do
-            local p=s.spells[key]
-            if p then Say(ns.SpellName(key).." / 射程 "..tostring(p.range).." / 可用 "..tostring(p.usable)
-                .." / 自身冷却结束 "..tostring(p.ownClear).." / 瞬发 "..tostring(p.instant).." / 同步 "..tostring(p.syncing)) end
+        Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or mark=="unknown" and "未确认" or "无提醒"))
+        if s.target then
+            for _,key in ipairs({"arcane","aimed","sniper","multi"}) do Say(ShotText(s,key)) end
         end
         Say("毒蛇补放提醒："..(s.stingQuietReason or "按原有目标条件判断"))
         Say("强化追踪："..(not ns.db.trackingReminder and "提醒已关闭" or not s.target and "没有有效目标"
@@ -1048,10 +1173,10 @@ function ns.Command(message)
         if s.spec=="mm" then
             Say(nextAction.comparison and ("单体路径相对分 / "..nextAction.comparison) or "当前按可确认的技能状态推荐")
         end
-        Say("下一技能："..(nextAction.key and nextAction.key~="auto" and ns.SpellName(nextAction.key) or "未确认")
+        if s.target then Say("下一技能："..CueText(nextAction)
             ..(nextAction.waitRemaining and (" / 等待 "..string.format("%.1f",nextAction.waitRemaining).." 秒")
                 or nextAction.wait and " / 等待时间不可计算" or "")
-            .." / "..(nextAction.reason or "等待").." / GCD条件预告采样 "..ns.gcdPreviewSamples)
+            .." / "..(nextAction.reason or "等待").." / GCD条件预告采样 "..ns.gcdPreviewSamples) end
         ns.HawkStatus()
         if ns.scanDegraded then Say("技能扫描部分受限：仅使用确认已学技能；可手动选择专精。") end
         Say("蓝量:"..(s.mana and "可读" or "受限").." 回蓝:"..(s.regen and "可读" or "受限")
@@ -1114,7 +1239,7 @@ local function Event(_,event,...)
     if event=="PLAYER_TARGET_CHANGED" or event=="UNIT_SPELLCAST_SUCCEEDED" or event=="UNIT_SPELLCAST_START"
         or event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_INTERRUPTED" then ns.refreshShot=true end
     if event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
-        estimatedEnds={};estimatedGCD=nil
+        lastValid=nil;estimatedEnds={};estimatedGCD=nil
     end
     if trackingTalentEvents[event] or event=="PLAYER_TARGET_CHANGED" or event=="MINIMAP_UPDATE_TRACKING" then
         ns.InvalidateTracking(trackingTalentEvents[event])
@@ -1136,7 +1261,7 @@ local function Event(_,event,...)
         if ns.RefreshOptions then ns.RefreshOptions() end
     elseif event=="UNIT_SPELLCAST_SENT" then ns.Sent(...)
     elseif event=="UNIT_SPELLCAST_SUCCEEDED" then ns.Succeeded(...)
-    elseif event=="SPELL_UPDATE_COOLDOWN" then ns.CooldownEvent()
+    elseif event=="SPELL_UPDATE_COOLDOWN" then ns.CooldownEvent();ns.refreshCooldown=true
     elseif event=="PLAYER_TARGET_CHANGED" then ns.TargetChanged()
     elseif event=="PLAYER_LOGOUT" then
         ReleaseStudy("已离开角色")
@@ -1162,8 +1287,8 @@ events:SetScript("OnUpdate",function(_,elapsed)
     if not ns.db then return end
     TickStudy(elapsed)
     elapsedTotal=elapsedTotal+elapsed
-    if elapsedTotal<.1 and not ns.refreshShot and (not nextShotCheck or Now()<nextShotCheck) then return end
-    elapsedTotal=0;ns.refreshShot=nil;nextShotCheck=nil
+    if elapsedTotal<(ns.refreshCooldown and .05 or .1) and not ns.refreshShot and (not nextShotCheck or Now()<nextShotCheck) then return end
+    elapsedTotal=0;ns.refreshShot=nil;ns.refreshCooldown=nil;nextShotCheck=nil
     local ok=pcall(function()
         local locked=ns.LayoutLockedByCombat()
         if ns.layoutRefreshPending or locked~=ns.lastLayoutLock then
@@ -1175,6 +1300,7 @@ events:SetScript("OnUpdate",function(_,elapsed)
             nextShotCheck=s.now+out.waitRemaining
         end
         ns.UpdateUI(s,out)
+        pcall(Remember,s,out)
     end)
     if not ok then ns.ClearRecommendation();ns.lastError=true;if ns.ShowError then ns.ShowError() end end
 end)
