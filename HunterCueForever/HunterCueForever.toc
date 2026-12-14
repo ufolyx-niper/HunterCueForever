@@ -1,19 +1,20 @@
 ## Interface: 16001
 ## Title: HunterCue Forever
-## Notes: Beast Mastery, Marksmanship and Survival weaving cues for WoW Forever.
-## Notes-zhCN: 兽王、射击、生存穿插循环提示。独立运行，无需 MaxDps。
+## Notes: Next-shot cue for Beast Mastery, Marksmanship and Survival hunters on WoW Forever.
+## Notes-zhCN: 猎人下一技能提示，含爆发、印记、毒蛇钉刺与团本补蓝提醒。独立运行。
 ## Author: ufolyx-niper
-## Version: 1.15.1
-## SavedVariablesPerCharacter: HunterCueForeverDB, HunterCueHawkState
+## Version: 2.0.0
+## SavedVariablesPerCharacter: HunterCueForeverDB, HunterCueHawkState, HunterCueProbe
 Data.lua
 Hawks.lua
 Targets.lua
 Engine.lua
-ShotPlan.lua
-Recommendation.lua
+Rotation.lua
 Adapter.lua
 Glow.lua
 UI.lua
 Sting.lua
+Skin.lua
 Options.lua
 Mana.lua
+Probe.lua

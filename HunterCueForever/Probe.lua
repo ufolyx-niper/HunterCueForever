@@ -1,0 +1,110 @@
+-- SPDX-License-Identifier: MIT
+-- Readability probe. Counts, once a second in combat, whether a handful of
+-- reads came back usable. It stores counters only: no names, GUIDs or values.
+-- Nothing here feeds the rotation or any reminder.
+local _,ns=...
+local nextAt=0
+local labels={aurasSecretFlag="减益整体受保护",auraFirstId="目标首个减益编号",targetGUID="目标标识",
+    gcdActive="公共冷却状态",gcdDuration="公共冷却时长",ownZero="奥术射击自身冷却是否结束",
+    ownRemaining="奥术射击自身冷却剩余",usable="奥术射击可用性",moving="自身移动速度"}
+local order={"aurasSecretFlag","auraFirstId","targetGUID","gcdActive","gcdDuration","ownZero","ownRemaining","usable","moving"}
+local scenes={world="野外",party="五人副本",raid="团本",boss="团本首领战"}
+local sceneOrder={"world","party","raid","boss"}
+-- "missing": the interface does not exist. "secret": protected value.
+-- "none": nothing to read (for example no debuff on the target).
+local function Read(fn,...)
+    if type(fn)~="function" then return nil,"missing" end
+    local ok,v=pcall(fn,...)
+    if not ok then return nil,"secret" end
+    if issecretvalue and issecretvalue(v) then return nil,"secret" end
+    return v,"ok"
+end
+local function Field(t,k)
+    if type(t)~="table" then return nil,"none" end
+    return Read(function() return t[k] end)
+end
+local function Scene()
+    local ok,inside,kind=pcall(IsInInstance)
+    if not ok or (issecretvalue and (issecretvalue(inside) or issecretvalue(kind))) then return "world" end
+    if inside~=true then return "world" end
+    if kind=="raid" then
+        local query=C_InstanceEncounter and C_InstanceEncounter.IsEncounterInProgress or IsEncounterInProgress
+        local busy=Read(query)
+        return busy==true and "boss" or "raid"
+    end
+    return kind=="party" and "party" or "world"
+end
+local function Count(scene,name,result)
+    local db=HunterCueProbe
+    db[scene]=type(db[scene])=="table" and db[scene] or {}
+    local row=db[scene][name]
+    if type(row)~="table" then row={};db[scene][name]=row end
+    row[result]=math.min(1e9,(tonumber(row[result]) or 0)+1)
+end
+function ns.ProbeTick(s)
+    if not ns.db or not ns.db.probe or not s or not s.inCombat or not s.target then return end
+    if s.now<nextAt and nextAt-s.now<=1 then return end
+    nextAt=s.now+1
+    if type(HunterCueProbe)~="table" then HunterCueProbe={} end
+    local scene=Scene()
+    local flag,how=Read(C_Secrets and C_Secrets.ShouldAurasBeSecret)
+    Count(scene,"aurasSecretFlag",how~="ok" and how or flag==true and "yes" or "no")
+    local aura,auraHow=Read(C_UnitAuras and C_UnitAuras.GetAuraDataByIndex,"target",1,"HARMFUL")
+    if auraHow~="ok" then Count(scene,"auraFirstId",auraHow)
+    elseif aura==nil then Count(scene,"auraFirstId","none")
+    else
+        local id,idHow=Field(aura,"spellId")
+        Count(scene,"auraFirstId",idHow=="ok" and (type(id)=="number" and "ok" or "none") or idHow)
+    end
+    local guid,guidHow=Read(UnitGUID,"target")
+    Count(scene,"targetGUID",guidHow=="ok" and (type(guid)=="string" and "ok" or "none") or guidHow)
+    local info,infoHow=Read(C_Spell and C_Spell.GetSpellCooldown,61304)
+    local active,activeHow=Field(info,"isActive")
+    Count(scene,"gcdActive",infoHow~="ok" and infoHow or activeHow=="ok" and (type(active)=="boolean" and "ok" or "none") or activeHow)
+    local object,objectHow=Read(C_Spell and C_Spell.GetSpellCooldownDuration,61304,false)
+    if objectHow~="ok" or object==nil then Count(scene,"gcdDuration",objectHow~="ok" and objectHow or "none")
+    else
+        local left,leftHow=Read(function() return object:GetRemainingDuration() end)
+        Count(scene,"gcdDuration",leftHow=="ok" and (type(left)=="number" and "ok" or "none") or leftHow)
+    end
+    local speed,speedHow=Read(GetUnitSpeed,"player")
+    Count(scene,"moving",speedHow=="ok" and (type(speed)=="number" and "ok" or "none") or speedHow)
+    local id=ns.known and ns.known.arcane
+    if id then
+        local own,ownHow=Read(C_Spell and C_Spell.GetSpellCooldownDuration,id,true)
+        if ownHow~="ok" or own==nil then
+            Count(scene,"ownZero",ownHow~="ok" and ownHow or "none");Count(scene,"ownRemaining",ownHow~="ok" and ownHow or "none")
+        else
+            local zero,zeroHow=Read(function() return own:IsZero() end)
+            Count(scene,"ownZero",zeroHow=="ok" and (type(zero)=="boolean" and "ok" or "none") or zeroHow)
+            local left,leftHow=Read(function() return own:GetRemainingDuration() end)
+            Count(scene,"ownRemaining",leftHow=="ok" and (type(left)=="number" and "ok" or "none") or leftHow)
+        end
+        local usable,usableHow=Read(C_Spell and C_Spell.IsSpellUsable,id)
+        Count(scene,"usable",usableHow=="ok" and (type(usable)=="boolean" and "ok" or "none") or usableHow)
+    end
+end
+function ns.ProbeReport()
+    local lines={}
+    local db=type(HunterCueProbe)=="table" and HunterCueProbe or {}
+    for _,scene in ipairs(sceneOrder) do
+        local rows=db[scene]
+        if type(rows)=="table" then
+            lines[#lines+1]=scenes[scene].."："
+            for _,name in ipairs(order) do
+                local row=rows[name]
+                if type(row)=="table" then
+                    local parts={}
+                    for _,result in ipairs({"ok","yes","no","none","secret","missing"}) do
+                        if row[result] then
+                            parts[#parts+1]=({ok="可读",yes="是",no="否",none="无对象",secret="受保护",missing="无接口"})[result].." "..row[result]
+                        end
+                    end
+                    lines[#lines+1]="  "..labels[name].."  "..table.concat(parts," / ")
+                end
+            end
+        end
+    end
+    if #lines==0 then lines[1]="探测：尚无记录。进入战斗并选中目标后开始累计。" end
+    return lines
+end

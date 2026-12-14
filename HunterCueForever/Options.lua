@@ -1,358 +1,593 @@
 -- SPDX-License-Identifier: MIT
 local _,ns=...
-ns.optionViews={}
-local enums={runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},mode={"balanced","conserve","burst"},
-    targets={0,1,3,6},visibility={"always","target","combat"},weave={"normal","aggressive"},markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
-local labels={demon="恶魔符文",dark="黑暗符文",right="向右展开",left="向左展开",auto="自动识别",bm="兽王",mm="射击",sv="生存",balanced="均衡",conserve="省蓝",burst="全力",
-    always="始终显示",target="有敌对目标时",combat="仅战斗中",normal="常规穿插",aggressive="积极穿插",off="关闭",priority="精英 / 首领（推荐）",all="所有敌对目标",[0]="自动估算",[1]="强制单体",[3]="强制 3+ 目标",[6]="强制 6+ 目标"}
+
+-- Settings: validation (ns.SetOption and friends), the standalone settings window drawn with Skin.lua, the launcher page in the
+-- game's own settings list, and the positioning toolbar. Nothing at file level creates a frame; the window is built the first
+-- time it is opened. Nothing here is saved except through ns.SetOption / ns.db.
+local S=ns.Skin
+local C=S.C
+
+local enums={runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},targets={0,1,3,6},visibility={"always","target","combat"},
+    markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
+local labels={
+    runeFirst={demon="恶魔符文",dark="黑暗符文"},
+    spec={auto="自动识别",bm="兽王",mm="射击",sv="生存"},
+    targets={[0]="自动估算",[1]="强制单体",[3]="强制 3 个以上",[6]="强制 6 个以上"},
+    visibility={always="始终显示",target="有敌对目标时",combat="仅战斗中"},
+    markReminder={off="关闭",priority="精英与首领",all="所有敌对目标"},
+    trackingSide={right="主图标右侧",left="主图标左侧"},
+    burstDirection={right="向右展开",left="向左展开"},
+}
+ns.optionEnums=enums
 local layoutFields={manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
+local internalKeys={layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
+
 local function ValidNumber(v) return type(v)=="number" and v==v and math.abs(v)<1e10 end
+local function Combat() return ns.LayoutLockedByCombat~=nil and ns.LayoutLockedByCombat()==true end
 local function Refresh()
     if ns.ApplyUI then ns.ApplyUI() end
     ns.RefreshOptions()
 end
+
+------------------------------------------------------------------ setting functions
+
 function ns.SetPosition(x,y)
-    if ns.LayoutLockedByCombat() or not ValidNumber(x) or not ValidNumber(y) or math.abs(x)>4000 or math.abs(y)>4000 then return false end
+    if Combat() or not ValidNumber(x) or not ValidNumber(y) or math.abs(x)>4000 or math.abs(y)>4000 then return false end
+    if not ns.SavePosition then return false end
     ns.SavePosition(x,y);ns.resetArmed=false;Refresh();return true
 end
 function ns.SetOption(key,value)
-    if ns.defaults[key]==nil or key=="layoutVersion" or key=="displayVersion" or key=="iconLayoutVersion" or key=="auxiliaryLayoutVersion" or key=="groupLayoutVersion" then return false end
-    if layoutFields[key] and ns.LayoutLockedByCombat() then return false end
+    if key==nil or ns.defaults[key]==nil or internalKeys[key] then return false end
+    if layoutFields[key] and Combat() then return false end
     if type(value)~=type(ns.defaults[key]) then return false end
     if ns.optionBounds[key] then local b=ns.optionBounds[key];if not ValidNumber(value) or value<b[1] or value>b[2] then return false end end
     if enums[key] then local found=false;for _,v in ipairs(enums[key]) do if v==value then found=true end end;if not found then return false end end
     if ns.optionBounds[key] and not ns.positionKeys[key] then value=math.floor(value+0.5) end
     if (key=="burstX" or key=="burstY") and ns.db.groupLayoutVersion~=1 then
-        ns.db.burstX,ns.db.burstY=ns.GroupOrigin(ns.db,ns.known);ns.db.groupLayoutVersion=1
+        ns.db.burstX,ns.db.burstY=ns.GroupOrigin(ns.db,ns.known or {});ns.db.groupLayoutVersion=1
     end
     ns.db[key]=value;ns.resetArmed=false
-    if key=="studyLogging" then ns.SyncStudy() end
-    if key=="targets" then ns.ResetTargets() end
-    if key=="spec" or key=="weave" then ns.ResetTracking() end
+    if key=="targets" and ns.ResetTargets then ns.ResetTargets() end
+    if key=="spec" and ns.ResetTracking then ns.ResetTracking() end
     Refresh();return true
 end
 function ns.ResetLayout()
-    if ns.LayoutLockedByCombat() then return false end
+    if Combat() then return false end
     for _,k in ipairs(ns.layoutKeys) do ns.db[k]=ns.defaults[k] end
     ns.db.auxiliaryLayoutVersion=0;ns.db.groupLayoutVersion=0
     ns.resetArmed=false;Refresh();return true
 end
 function ns.ArrangeSmallIcons()
-    if ns.LayoutLockedByCombat() then return false end
-    local slots=ns.ReminderSlots(ns.db,ns.known)
+    if Combat() then return false end
+    local slots=ns.ReminderSlots(ns.db,ns.known or {})
     local l=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark")
     ns.db.burstX=ns.db.x+l.firstOffset
     ns.db.burstY=ns.db.y-ns.db.mainSize/2-ns.db.rowGap-ns.db.burstSize/2
     ns.db.groupLayoutVersion=1;Refresh();return true
 end
 function ns.ResetAll()
-    if not ns.resetArmed or ns.LayoutLockedByCombat() then return false end
-    ns.db=ns.Settings({});HunterCueForeverDB=ns.db;ns.SyncStudy();ns.resetArmed=false;ns.EndPreview();ns.ResetTracking();ns.ResetTargets();Refresh();return true
+    if not ns.resetArmed or Combat() then return false end
+    ns.db=ns.Settings({});HunterCueForeverDB=ns.db;ns.resetArmed=false
+    if ns.EndPreview then ns.EndPreview() end
+    if ns.ResetTracking then ns.ResetTracking() end
+    if ns.ResetTargets then ns.ResetTargets() end
+    Refresh();return true
 end
-local function Text(parent,text,x,y,width,size,height)
-    local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
-    f:SetPoint("TOPLEFT",x,-y);f:SetWidth(width);f:SetHeight(height or 24);f:SetJustifyH("LEFT")
-    local font,_,flags=f:GetFont();f:SetFont(font,size or 12,flags);f:SetText(text);return f
-end
-local function Button(parent,text,x,y,width,fn)
-    local b=CreateFrame("Button",nil,parent,"UIPanelButtonTemplate")
-    b:SetPoint("TOPLEFT",x,-y);b:SetSize(width,26);b:SetText(text);b:SetScript("OnClick",fn);return b
-end
+
+------------------------------------------------------------------ positioning toolbar
+
+local win
 local editBar
 function ns.RefreshEditControls()
     if not editBar and ns.preview then
-        editBar=CreateFrame("Frame","HunterCueForeverEditControls",UIParent)
-        editBar:Hide();editBar:SetSize(400,28);editBar:SetPoint("TOP",UIParent,"TOP",0,-28)
+        editBar=S.Panel(UIParent,"HunterCueForeverEditControls","window")
+        editBar:Hide();editBar:SetSize(404,36);editBar:SetPoint("TOP",UIParent,"TOP",0,-28)
         editBar:SetFrameStrata("FULLSCREEN_DIALOG");editBar:SetClampedToScreen(true)
-        editBar.lock=Button(editBar,"",0,0,160,function()
-            ns.SetOption("locked",not ns.db.locked)
-        end)
-        editBar.done=Button(editBar,"完成定位",170,0,110,ns.FinishPreview)
-        Button(editBar,"设置",290,0,100,function() ns.OpenOptions() end)
+        editBar.lock=S.Button(editBar,"",160,function() ns.SetOption("locked",not ns.db.locked) end)
+        editBar.lock:SetPoint("LEFT",editBar,"LEFT",6,0)
+        editBar.done=S.Button(editBar,"完成定位",120,function() if ns.FinishPreview then ns.FinishPreview() end end)
+        editBar.done:SetPoint("LEFT",editBar.lock,"RIGHT",6,0)
+        editBar.settings=S.Button(editBar,"设置",100,function() ns.OpenOptions() end)
+        editBar.settings:SetPoint("LEFT",editBar.done,"RIGHT",6,0)
         ns.editControls=editBar
     end
     if editBar then
-        editBar:SetShown(ns.preview==true and not ns.LayoutLockedByCombat())
+        editBar:SetShown(ns.preview==true and not Combat())
         editBar.lock:SetText(ns.db.locked and "解锁位置" or "锁定位置")
     end
 end
-function ns.StartPositioning()
-    if ns.LayoutLockedByCombat() then return false end
-    ns.db.locked=false;ns.preview=true
-    ns.ApplyUI();ns.RefreshOptions()
+local function CloseGameSettings()
     if SettingsPanel and type(SettingsPanel.Close)=="function" and SettingsPanel:IsShown() then
         pcall(SettingsPanel.Close,SettingsPanel,true)
     end
-    if ns.fallbackOptions then ns.fallbackOptions:Hide() end
+end
+function ns.StartPositioning()
+    if Combat() then return false end
+    ns.db.locked=false;ns.preview=true
+    if ns.ApplyUI then ns.ApplyUI() end
+    ns.RefreshOptions()
+    CloseGameSettings()
+    if win then win:Hide() end
     return true
 end
-local function BuildCanvas(parent)
-    local panel=CreateFrame("Frame",nil,parent);panel:Hide()
-    local scroll=CreateFrame("ScrollFrame",nil,panel,"UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT",0,-86);scroll:SetPoint("BOTTOMRIGHT",-28,42)
-    local canvas=CreateFrame("Frame",nil,scroll);canvas:SetSize(550,430);scroll:SetScrollChild(canvas)
-    local v={panel=panel,controls={},layoutControls={},numericControls={},refreshing=false,pages={},tabs={}}
-    ns.optionViews[#ns.optionViews+1]=v
-    local c=v.controls
-    local content
-    local function SelectPage(index)
-        ns.resetArmed=false
-        for i,page in ipairs(v.pages) do
-            page:SetShown(i==index)
-            v.tabs[i]:SetEnabled(i~=index)
+
+------------------------------------------------------------------ the window: layout helpers
+
+local WIN_W,WIN_H=760,560
+local TOP_H,NAV_W=36,140
+local PAGE_W,PAGE_H=WIN_W-NAV_W,WIN_H-TOP_H      -- the area of a page: 620 x 524
+local CW=586                                     -- width of a card
+local PX=14                                      -- distance of the cards from the left edge of the page
+local SWITCH_W=32
+local SLIDER_W,VALUE_W=190,52
+local DROP_W=200
+
+local controls={}            -- by setting key, plus the buttons and the status texts
+local refreshers={}          -- functions that make a control show the saved value; they never write
+local enableRules={}         -- { control, function returning whether it can be used now }
+local pages,navButtons={}, {}
+local currentPage=1          -- remembered for the session only
+local PAGE_TITLES={"循环","提醒","外观与位置","关于"}
+
+-- About the width a text takes (13 pixels a Chinese character, 6.6 a Latin one), for the height of a row.
+local function textWidth(str)
+    local w=0
+    for i=1,#str do
+        local b=str:byte(i)
+        if b<128 then w=w+6.6 elseif b>=224 then w=w+13 elseif b>=192 then w=w+8 end
+    end
+    return w
+end
+local function lines(text,width) return math.max(1,math.ceil(textWidth(text or "")/width)) end
+
+-- A card: a panel with rows stacked from the top, a thin line between two shown rows. A row with a vis() function shows only
+-- while that returns true and the rest closes the gap. The position and the height of every row are kept (it.y, it.h) so that
+-- a test can check that the rows do not overlap.
+local function newCard(parent)
+    local cd={rows={},seps={}}
+    cd.frame=S.Panel(parent,nil,"card")
+    cd.frame:SetSize(CW,20)
+    function cd.add(obj,h,vis)
+        cd.rows[#cd.rows+1]={obj=obj,h=h,vis=vis}
+        return obj
+    end
+    function cd.row(h,vis)
+        local r=CreateFrame("Frame",nil,cd.frame)
+        r:SetSize(CW,h)
+        return cd.add(r,h,vis)
+    end
+    function cd.layout()
+        local y,n,any=-2,0,false
+        for _,it in ipairs(cd.rows) do
+            if it.vis==nil or it.vis() then
+                if any then
+                    n=n+1
+                    local sep=cd.seps[n]
+                    if not sep then
+                        sep=cd.frame:CreateTexture(nil,"ARTWORK")
+                        S.Colour(sep,{1,1,1},0.05)
+                        sep:SetHeight(1)
+                        cd.seps[n]=sep
+                    end
+                    sep:ClearAllPoints()
+                    sep:SetPoint("TOPLEFT",cd.frame,"TOPLEFT",12,y)
+                    sep:SetPoint("TOPRIGHT",cd.frame,"TOPRIGHT",-12,y)
+                    sep:Show()
+                end
+                it.obj:ClearAllPoints()
+                it.obj:SetPoint("TOPLEFT",cd.frame,"TOPLEFT",0,y)
+                it.obj:Show()
+                it.y=y
+                y=y-it.h
+                any=true
+            else
+                it.obj:Hide()
+                it.y=nil
+            end
         end
-        canvas:SetHeight(v.pages[index]:GetHeight())
-        scroll:SetVerticalScroll(0)
-        v.selected=index
-        if v.Refresh then v.Refresh() end
+        for i=n+1,#cd.seps do cd.seps[i]:Hide() end
+        cd.h=-y+2
+        cd.frame:SetHeight(cd.h)
     end
-    local function Page(title,height)
-        local i=#v.pages+1
-        content=CreateFrame("Frame",nil,canvas)
-        content:SetSize(550,height);content:SetPoint("TOPLEFT");content:Hide()
-        v.pages[i]=content
-        v.tabs[i]=Button(panel,title,12+(i-1)*76,48,74,function() SelectPage(i) end)
+    return cd
+end
+
+-- A page: a scroll area at the right of the navigation. Items are laid out top to bottom.
+local function newPage(index)
+    local pg={index=index,items={},cards={}}
+    pg.scroll=S.ScrollArea(win,PAGE_W,PAGE_H,PAGE_W-10)
+    pg.frame=pg.scroll
+    pg.content=pg.scroll.content
+    pg.frame:SetPoint("TOPLEFT",win,"TOPLEFT",NAV_W,-TOP_H)
+    pg.frame:Hide()
+    function pg.add(obj,x,h,vis,dy)
+        local it={obj=obj,x=x or PX,h=h,vis=vis,dy=dy or 0}
+        pg.items[#pg.items+1]=it
+        return it
     end
-    Text(panel,"HunterCue Forever",16,6,202,17,30)
-    c.preview=Button(panel,"",218,8,178,function() ns.TogglePreview();ns.RefreshOptions() end)
-    c.position=Button(panel,"解锁并定位",402,8,140,ns.StartPositioning)
-    c.layoutReset=Button(panel,"重置布局",292,0,106,ns.ResetLayout)
-    c.reset=Button(panel,"",402,0,140,function()
-        if ns.LayoutLockedByCombat() then return end
+    -- a card, with a heading above it when title is given
+    function pg.section(title)
+        if title then
+            local t=S.Heading(pg.content,title,CW)
+            pg.add(t,PX+2,30,nil,-8)
+        end
+        local cd=newCard(pg.content)
+        cd.page=pg
+        pg.add(cd.frame,PX,0).card=cd
+        pg.cards[#pg.cards+1]=cd
+        return cd
+    end
+    -- which optional rows show now; the page is laid out again only when this changes, so a control is never re-anchored
+    -- while it is being dragged
+    function pg.signature()
+        local sig={}
+        for _,cd in ipairs(pg.cards) do
+            for _,it in ipairs(cd.rows) do if it.vis then sig[#sig+1]=it.vis() and "1" or "0" end end
+        end
+        return table.concat(sig)
+    end
+    function pg.layout()
+        pg.laidOut=pg.signature()
+        local y=-6
+        for _,it in ipairs(pg.items) do
+            if it.vis==nil or it.vis() then
+                if it.card then it.card.layout();it.h=it.card.h+14 end
+                it.obj:ClearAllPoints()
+                it.obj:SetPoint("TOPLEFT",pg.content,"TOPLEFT",it.x,y+it.dy)
+                it.obj:Show()
+                it.y=y
+                y=y-it.h
+            else
+                it.obj:Hide()
+                it.y=nil
+            end
+        end
+        pg.height=-y+10
+        pg.content:SetHeight(pg.height)
+        pg.scroll.UpdateBar()
+    end
+    return pg
+end
+
+-- Whether a control can be used now: a layout control never in combat, and when() where given.
+local function rule(ctrl,layout,when)
+    if not layout and not when then return end
+    enableRules[#enableRules+1]={ctrl,function()
+        if layout and Combat() then return false end
+        return when==nil or when()==true
+    end}
+end
+
+-- A row of a card with a text on the left and room for a control (dw wide) on the right.
+local function labelRow(cd,text,dw)
+    local lw=CW-24-dw-12
+    local h=math.max(40,14*lines(text,lw)+20)
+    local row=cd.row(h)
+    local l=S.Text(row,text,lw)
+    l:SetPoint("LEFT",row,"LEFT",12,0)
+    return row,l
+end
+
+local function addToggle(cd,key,text,layout,when)
+    local lw=CW-12-12-SWITCH_W-12
+    local h=math.max(36,14*lines(text,lw)+20)
+    local b=S.Toggle(cd.frame,text,function() return ns.db[key]==true end,function(v) ns.SetOption(key,v) end,CW,h,{labelW=lw})
+    refreshers[#refreshers+1]=b.Update
+    cd.add(b,h)
+    controls[key]=b
+    rule(b,layout,when)
+    return b
+end
+
+local function addSlider(cd,key,text,lo,hi,fmt,layout,when)
+    local row=labelRow(cd,text,SLIDER_W+8+VALUE_W)
+    local c=S.Slider(row,{lo=lo,hi=hi,step=1,w=SLIDER_W,valueW=VALUE_W,fmt=fmt,scroll=cd.page.scroll,
+        get=function() return ns.db[key] end,set=function(v) ns.SetOption(key,v) end})
+    c:SetPoint("RIGHT",row,"RIGHT",-12,0)
+    refreshers[#refreshers+1]=c.Update
+    controls[key]=c
+    rule(c,layout,when)
+    return c
+end
+
+local function addDropdown(cd,key,text,layout,when)
+    local row=labelRow(cd,text,DROP_W)
+    local d=S.Dropdown(row,{w=DROP_W,values=function() return enums[key] end,
+        get=function() return ns.db[key] end,set=function(v) ns.SetOption(key,v) end,
+        show=function(v) return labels[key][v] or tostring(v) end})
+    d:SetPoint("RIGHT",row,"RIGHT",-12,0)
+    refreshers[#refreshers+1]=d.Update
+    controls[key]=d
+    rule(d,layout,when)
+    return d
+end
+
+-- A whole number typed by hand. Enter or leaving the box saves it; text that is not a valid value puts the saved one back.
+local function addNumber(cd,key,text,when)
+    local row=labelRow(cd,text,120)
+    local f
+    f=S.Input(row,120,24,"",nil,function(typed)
+        local n=tonumber(typed)
+        if n then ns.SetOption(key,n) end
+        ns.RefreshOptions()
+    end,function() f.eb:SetText(tostring(ns.db[key])) end)
+    f:SetPoint("RIGHT",row,"RIGHT",-12,0)
+    refreshers[#refreshers+1]=function() f.SetValue(tostring(ns.db[key])) end
+    controls[key]=f
+    rule(f,false,when)
+    return f
+end
+
+-- A line of text in the card (grey unless a font is given). minLines keeps room for a text that changes.
+local function addNote(cd,text,vis,font,minLines)
+    local lw=CW-24
+    local row=cd.row(14*math.max(minLines or 1,lines(text,lw))+16,vis)
+    local l=S.Text(row,text,lw,font or "GameFontDisableSmall")
+    l:SetPoint("LEFT",row,"LEFT",12,0)
+    return l,row
+end
+
+------------------------------------------------------------------ the pages
+
+local function stingStatusText()
+    return ns.stingConflict and "旧 Serpent Sting Hint 正在运行：内置监控已暂停，请停用旧插件并 /reload。"
+        or ns.stingUnsupported and "当前客户端原生减益接口不可用，毒蛇监控已停用；常规循环不受影响。"
+        or ns.stingInitialized and not ns.stingEstimatorReady and "可显示已有钉刺，但健康曲线接口不可用，无法估算补钉刺提醒。"
+        or ns.glowUnavailable and "原生发光模板不可用：普通图标照常提醒，条件不变。"
+        or "灰色转圈表示已有您的钉刺。是否提醒补放取决于存活时间或开怪血量。"
+end
+
+local function buildRotation(pg)
+    local cd=pg.section()
+    addToggle(cd,"enabled","启用技能提示")
+    addDropdown(cd,"visibility","显示条件")
+    addDropdown(cd,"spec","专精")
+    addDropdown(cd,"targets","目标数量")
+    addNote(cd,"自动估算依据可见的敌方姓名板。敌人分散或需要控场时可改为强制单体。")
+    addToggle(cd,"mmSniper","允许提示狙击")
+    addToggle(cd,"aoeVolley","多目标时提示乱射")
+    addNote(cd,"关闭时主图标不提示乱射，由您自行判断何时施放。")
+    addToggle(cd,"cueLabels","显示技能名")
+    addToggle(cd,"previewNumbers","显示等待秒数")
+    cd=pg.section()
+    addNote(cd,"彩色图标表示下一次出手施放的技能，图标上的遮罩表示还需等待。灰色图标带倒数，表示当前没有技能转好，显示的是最快转好的一个。",nil,"GameFontHighlightSmall")
+end
+
+local function buildReminders(pg)
+    local cd=pg.section("爆发")
+    addToggle(cd,"cooldowns","显示爆发提醒")
+    local burstText={berserking="狂暴",rapid="急速射击",wrath="狂野怒火"}
+    for _,spell in ipairs(ns.burstOrder) do
+        addToggle(cd,ns.burstOption[spell],burstText[spell],false,function()
+            return ns.db.cooldowns==true and ns.known~=nil and ns.known[spell]~=nil
+        end)
+    end
+    addToggle(cd,"burstGlow","就绪时发光")
+
+    cd=pg.section("猎人印记")
+    local markOn=function() return ns.db.markReminder~="off" end
+    addDropdown(cd,"markReminder","提醒范围")
+    addToggle(cd,"markInCombat","战斗中提醒",false,markOn)
+    addToggle(cd,"markGlow","缺失且可施放时发光",false,markOn)
+    addSlider(cd,"markLead","提前提醒秒数，0 为关闭",0,15,"%d 秒",false,markOn)
+    addNote(cd,"战斗中若读不到目标减益，按您本人的施放记录判断，无法得知其他猎人的印记。")
+
+    cd=pg.section("毒蛇钉刺")
+    addToggle(cd,"stingEnabled","显示毒蛇钉刺")
+    addToggle(cd,"stingIdle","无需补钉刺时保留灰色图标")
+    addToggle(cd,"stingGlow","需要补钉刺时发光")
+    addSlider(cd,"stingRefreshTime","预计存活时间下限，秒",1,60,"%d 秒")
+    addToggle(cd,"stingOpening","无法估算存活时间时参考开怪血量")
+    addNumber(cd,"stingOpeningHealth","开怪血量下限",function() return ns.db.stingOpening==true end)
+    addToggle(cd,"stingSkipElementals","跳过元素生物")
+    controls.stingStatus=addNote(cd,stingStatusText(),nil,nil,2)
+    refreshers[#refreshers+1]=function() controls.stingStatus:SetText(stingStatusText()) end
+
+    cd=pg.section("团本补蓝")
+    local runeOn=function() return ns.db.manaRune==true end
+    addToggle(cd,"manaPotion","特效法力药水")
+    addToggle(cd,"manaRune","恶魔符文或黑暗符文")
+    addDropdown(cd,"runeFirst","两种符文都有时优先",false,runeOn)
+    addSlider(cd,"runeHealth","符文最低生命值比例",70,100,"%d%%",false,runeOn)
+    addNote(cd,"仅在团本首领战中提醒。")
+
+    cd=pg.section("强化追踪")
+    addToggle(cd,"trackingReminder","提示当前目标所需的追踪")
+end
+
+local function buildLook(pg)
+    local cd=pg.section()
+    local row=cd.row(44)
+    local function layoutButton(name,text,w,fn,after)
+        local b=S.Button(row,text,w,fn)
+        if after then b:SetPoint("LEFT",after,"RIGHT",8,0) else b:SetPoint("LEFT",row,"LEFT",12,0) end
+        controls[name]=b
+        rule(b,true)
+        return b
+    end
+    local b=layoutButton("position","解锁并定位",110,function() ns.StartPositioning() end)
+    b=layoutButton("preview","预览提示",110,function()
+        if ns.TogglePreview then ns.TogglePreview() end
+        ns.RefreshOptions()
+    end,b)
+    b=layoutButton("arrange","爆发栏移至主图标下方",190,function() ns.ArrangeSmallIcons() end,b)
+    layoutButton("layoutReset","重置布局",110,function() ns.ResetLayout() end,b)
+    refreshers[#refreshers+1]=function() controls.preview:SetText(ns.preview and "结束预览" or "预览提示") end
+    controls.layoutStatus=addNote(cd,"战斗中无法调整布局。",Combat,"GameFontHighlightSmall")
+    S.Paint(controls.layoutStatus,C.warn)
+    addToggle(cd,"locked","锁定位置",true)
+
+    cd=pg.section()
+    addSlider(cd,"mainSize","主图标大小",24,160,"%d px",true)
+    addSlider(cd,"previewFontSize","等待数字字号",10,48,"%d px",true)
+    addSlider(cd,"burstSize","爆发图标大小",12,96,"%d px",true)
+    addSlider(cd,"burstSpacing","爆发栏间距",0,40,"%d px",true)
+    addDropdown(cd,"burstDirection","爆发栏展开方向",true)
+    addSlider(cd,"stingSize","钉刺图标大小",16,128,"%d px",true)
+    addSlider(cd,"manaSize","补蓝图标大小",24,72,"%d px",true)
+    addSlider(cd,"manaGap","补蓝图标与主图标间距",0,80,"%d px",true)
+    addSlider(cd,"trackingSize","追踪图标大小",16,64,"%d px",true)
+    addDropdown(cd,"trackingSide","追踪图标位置",true)
+end
+
+local function buildAbout(pg)
+    local cd=pg.section()
+    controls.version=addNote(cd,"版本 "..tostring(ns.version),nil,"GameFontHighlightSmall")
+    addNote(cd,"/hcf 打开设置 · /hcf status 查看当前判断")
+
+    cd=pg.section("已知局限")
+    addNote(cd,"印记：战斗中读不到目标减益时，无法得知其他猎人的印记，也无法得知印记被抵抗或提前消失。")
+    addNote(cd,"移动：移动中只提示瞬发技能。没有瞬发技能可用时，以灰色显示停步后施放的技能。")
+    addNote(cd,"团本首领战中的冷却读取和补蓝提醒尚未实测。")
+
+    cd=pg.section()
+    addToggle(cd,"probe","记录战斗中各项数据是否可读，只保存计数，不保存名字和数值")
+
+    cd=pg.section()
+    local row=cd.row(44)
+    controls.reset=S.Button(row,"全部恢复默认",170,function()
+        if Combat() then return end
         if ns.resetArmed then ns.ResetAll() else ns.resetArmed=true;ns.RefreshOptions() end
     end)
-    for _,b in ipairs({c.preview,c.position,c.layoutReset,c.reset}) do table.insert(v.layoutControls,b) end
-    c.layoutReset:ClearAllPoints();c.layoutReset:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",292,6)
-    c.reset:ClearAllPoints();c.reset:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",402,6)
-    v.status=Text(panel,"",16,0,270,11,38)
-    v.status:ClearAllPoints();v.status:SetPoint("BOTTOMLEFT",panel,"BOTTOMLEFT",16,0)
-    local function Check(key,label,y,layout)
-        local b=CreateFrame("CheckButton",nil,content,"UICheckButtonTemplate")
-        b:SetPoint("TOPLEFT",16,-y);b:SetSize(26,26);Text(content,label,48,y+2,490,12,24)
-        b:SetScript("OnClick",function(self) if not v.refreshing then ns.SetOption(key,self:GetChecked()==true) end end)
-        c[key]=b;if layout then v.layoutControls[#v.layoutControls+1]=b end
-    end
-    local function Choice(key,label,y)
-        Text(content,label,16,y+3,190,12)
-        c[key]=Button(content,"",210,y,326,function()
-            local values=enums[key];local idx=1
-            for i,value in ipairs(values) do if ns.db[key]==value then idx=i%#values+1;break end end
-            ns.SetOption(key,values[idx])
-        end)
-    end
-    local function NumberField(key,label,y)
-        Text(content,label,16,y+3,340,12)
-        local b=CreateFrame("EditBox",nil,content,"InputBoxTemplate")
-        b:SetPoint("TOPLEFT",370,-y);b:SetSize(160,26);b:SetAutoFocus(false);b:SetMaxLetters(12)
-        b:SetScript("OnTextChanged",function(self,userInput) if userInput then self.inputDirty=true end end)
-        local function Save(self)
-            if v.refreshing or not self.inputDirty then return end
-            self.inputDirty=false
-            ns.SetOption(key,tonumber(self:GetText()));ns.RefreshOptions()
-        end
-        b:SetScript("OnEnterPressed",function(self) Save(self);self:ClearFocus() end)
-        b:SetScript("OnEditFocusLost",Save)
-        b:SetScript("OnEscapePressed",function(self) self.inputDirty=false;self:SetText(tostring(ns.db[key]));self:ClearFocus() end)
-        c[key]=b;v.numericControls[#v.numericControls+1]=b
-    end
-    local function Slider(key,label,y,low,high,step)
-        Text(content,label,16,y,350,12)
-        local number=Text(content,"",435,y,100,12)
-        local b=CreateFrame("Slider",nil,content)
-        b:SetPoint("TOPLEFT",20,-(y+27));b:SetSize(510,18);b:SetOrientation("HORIZONTAL")
-        b:EnableMouse(true)
-        b:SetMinMaxValues(low,high);b:SetValueStep(step)
-        if b.SetObeyStepOnDrag then b:SetObeyStepOnDrag(true) end
-        b:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-        local track=b:CreateTexture(nil,"BACKGROUND");track:SetPoint("LEFT",0,0);track:SetPoint("RIGHT",0,0);track:SetHeight(5);track:SetColorTexture(.18,.34,.42,1)
-        b:SetScript("OnValueChanged",function(_,value)
-            if not v.refreshing then ns.SetOption(key,math.floor(value/step+0.5)*step) end
-        end)
-        c[key]=b;c[key.."Label"]=number;v.layoutControls[#v.layoutControls+1]=b
-    end
-    Page("常用",402)
-    Check("enabled","显示技能提示",6)
-    Choice("visibility","显示条件",44)
-    Choice("spec","猎人专精",82)
-    Choice("mode","法力策略",120)
-    Choice("targets","目标数量",158)
-    Text(content,"点击选项切换。敌人分散或需要控场时，可选强制单体。",16,190,520,12)
-    Check("cueLabels","显示技能名和印记状态",226)
-    Check("previewNumbers","显示等待秒数",260)
-    Slider("mainSize","主图标大小",302,24,160,1)
-    Text(content,"彩色表示当前推荐，灰色表示等待。读条或引导结束后再施放。",16,362,520,12)
-
-    Page("印记",344)
-    Text(content,"猎人印记",16,6,520,16)
-    Choice("markReminder","提醒范围",46)
-    Check("markInCombat","战斗中提醒",86)
-    Check("markGlow","缺失且可施放时发光，临近到期时预警",124)
-    Slider("markLead","提前提醒秒数（0 关闭到期预警）",170,0,15,1)
-    Text(content,"印记位于爆发栏末端，关闭爆发提醒后仍可显示。\n缺印记  当前目标没有印记。灰色表示暂时无法确认可施放。\n将到期  本人或队友的印记即将结束。\n未确认  无法读取目标减益，请核对目标。",16,236,520,12,92)
-
-    Page("循环",416)
-    Text(content,"射击",16,6,520,16)
-    Check("mmSniper","允许推荐狙击，移动时优先可用的瞬发射击",42)
-    Check("shotPlanning","比较单体后续伤害，必要时等待下一招",78)
-    Text(content,"灰色停步提示可找空档站定施放。关闭比较后按就绪顺序推荐。",16,111,520,12)
-    Text(content,"兽王与生存",16,146,520,16)
-    Check("stableRecommendations","公共冷却期间保留仍可用的推荐",184)
-    Choice("weave","生存穿插方式",222)
-    Check("traps","生存专精提示伤害陷阱",260)
-    Text(content,"自动估算依赖可见的敌方姓名板，无法判断敌人是否聚集。\n战斗中可用 /hcf targets next 切换目标数量。",16,310,520,12,56)
-
-    Page("团本补蓝",430)
-    Check("manaPotion","特效法力药水（大蓝）",4)
-    Check("manaRune","恶魔符文或黑暗符文",40)
-    Choice("runeFirst","两种符文都有时优先",82)
-    Slider("runeHealth","符文最低生命值比例",124,70,100,1)
-    Slider("manaSize","补蓝图标大小",188,24,72,1)
-    Slider("manaGap","与主图标间距",252,0,80,1)
-    Text(content,"仅在团本首领战中提醒。缺蓝满 2250 优先大蓝，满 1500 可提示符文。\n符文消耗生命，当前生命值还须达到 2000 点。请避开高伤害时段。\n图标随主图标移动。预览显示示例，实际使用请按自己的快捷键。",16,314,520,12,100)
-
-    Page("爆发追踪",410)
-    Check("cooldowns","显示爆发提醒",6)
-    Check("burstRacial","狂暴",42)
-    Check("burstRapid","急速射击",78)
-    Check("burstWrath","狂野怒火",114)
-    Check("burstGlow","爆发技能就绪时发光",150)
-    Text(content,"强化追踪",16,206,520,16)
-    Check("trackingReminder","提示当前目标所需的猎人追踪",246)
-    Choice("trackingSide","追踪图标位置",284)
-    table.insert(v.layoutControls,c.trackingSide)
-    Slider("trackingSize","追踪图标大小",330,16,64,1)
-
-    Page("毒蛇钉刺",458)
-    Check("stingEnabled","显示毒蛇钉刺",6)
-    Check("stingIdle","无需补钉刺时保留灰色图标",40)
-    Check("stingGlow","需要补钉刺时发光",74)
-    Slider("stingSize","钉刺图标大小",114,16,128,1)
-    NumberField("stingRefreshTime","预计存活时间下限（1 至 60 秒）",182)
-    Check("stingOpening","无法估算存活时间时参考开怪血量",220)
-    NumberField("stingOpeningHealth","开怪血量下限",258)
-    Check("stingSkipElementals","跳过元素生物",298)
-    c.stingStatus=Text(content,"",16,342,520,12,58)
-
-    Page("布局",632)
-    Check("locked","锁定位置",6,true)
-    Slider("previewFontSize","等待数字字号",46,10,48,1)
-    Text(content,"主图标坐标",16,117,280,15)
-    c.arrange=Button(content,"爆发栏移至主图标下方",310,117,222,ns.ArrangeSmallIcons)
-    table.insert(v.layoutControls,c.arrange)
-    local function Edit(key,x)
-        Text(content,key:upper(),x,176,20,12)
-        local b=CreateFrame("EditBox",nil,content,"InputBoxTemplate")
-        b:SetPoint("TOPLEFT",x+26,-169);b:SetSize(160,26);b:SetAutoFocus(false);b:SetMaxLetters(12)
-        b:SetScript("OnEscapePressed",function(self) self:ClearFocus();ns.RefreshOptions() end)
-        c[key]=b
-    end
-    Edit("x",20);Edit("y",286)
-    local function ApplyPosition()
-        local ok=ns.SetPosition(tonumber(c.x:GetText()),tonumber(c.y:GetText()))
-        c.x:ClearFocus();c.y:ClearFocus()
-        if not ok then v.status:SetText("请输入 -4000 至 4000 的有效坐标，并在脱战时调整。") end
-    end
-    c.x:SetScript("OnEnterPressed",ApplyPosition);c.y:SetScript("OnEnterPressed",ApplyPosition)
-    c.apply=Button(content,"应用坐标",16,206,110,ApplyPosition);v.layoutControls[#v.layoutControls+1]=c.apply
-    c.center=Button(content,"居中",132,206,80,function() ns.SetPosition(0,0) end);v.layoutControls[#v.layoutControls+1]=c.center
-    for i,entry in ipairs({{"左",-10,0},{"右",10,0},{"上",0,10},{"下",0,-10}}) do
-        local label,dx,dy=entry[1],entry[2],entry[3]
-        local b=Button(content,label,222+(i-1)*79,206,72,function() ns.SetPosition((ns.appliedX or ns.db.x)+dx,(ns.appliedY or ns.db.y)+dy) end)
-        v.layoutControls[#v.layoutControls+1]=b;c["nudge"..i]=b
-    end
-    Slider("burstSize","爆发图标大小（印记同步放大）",250,12,96,1)
-    Slider("burstSpacing","爆发栏间距",310,0,40,1)
-    Choice("burstDirection","爆发栏展开方向",376)
-    table.insert(v.layoutControls,c.burstDirection)
-    NumberField("burstX","爆发栏起点 X",418)
-    NumberField("burstY","爆发栏起点 Y",456)
-    NumberField("stingX","毒蛇钉刺 X",494)
-    NumberField("stingY","毒蛇钉刺 Y",532)
-    Text(content,"坐标范围为 -4000 至 4000。脱战后可用「解锁并定位」拖动。",16,580,520,12)
-    SelectPage(1)
-    function v.Refresh()
-        v.refreshing=true
-        c.runeHealth:SetValue(ns.db.runeHealth);c.runeHealthLabel:SetText(ns.db.runeHealth.."%")
-        c.markLead:SetValue(ns.db.markLead);c.markLeadLabel:SetText(ns.db.markLead.." 秒")
-        for _,k in ipairs({"shotPlanning","manaPotion","manaRune","cueLabels","markGlow","enabled","locked","cooldowns","traps","markInCombat","stableRecommendations","burstRacial","burstRapid","burstWrath","stingEnabled","stingIdle","stingOpening","stingSkipElementals","burstGlow","stingGlow","mmSniper","previewNumbers","trackingReminder"}) do c[k]:SetChecked(ns.db[k]) end
-        for k in pairs(enums) do c[k]:SetText(labels[ns.db[k]]) end
-        for _,k in ipairs({"manaSize","manaGap","mainSize","burstSize","burstSpacing","stingSize","previewFontSize","trackingSize"}) do c[k]:SetValue(ns.db[k]);c[k.."Label"]:SetText(ns.db[k].." px") end
-        c.x:SetText(string.format("%.1f",ns.db.x));c.y:SetText(string.format("%.1f",ns.db.y))
-        for _,k in ipairs({"burstX","burstY","stingX","stingY","stingRefreshTime","stingOpeningHealth"}) do
-            c[k].inputDirty=false
-            c[k]:SetText(ns.positionKeys[k] and string.format("%.1f",ns.db[k]) or tostring(ns.db[k]))
-        end
-        c.stingStatus:SetText(ns.stingConflict and "旧 Serpent Sting Hint 正在运行：内置监控已暂停，请停用旧插件并 /reload。"
-            or ns.stingUnsupported and "当前客户端原生减益接口不可用，毒蛇监控已停用；常规循环不受影响。"
-            or ns.stingInitialized and not ns.stingEstimatorReady and "可显示已有钉刺，但健康曲线接口不可用，无法估算补钉刺提醒。"
-            or ns.glowUnavailable and "原生发光模板不可用：普通图标照常提醒，条件不变。"
-            or "灰色转圈表示已有您的钉刺。是否提醒补放取决于存活时间或开怪血量。")
-        local combat=ns.LayoutLockedByCombat()
-        for _,b in ipairs(v.layoutControls) do b:SetEnabled(not combat) end
-        for _,b in ipairs(v.numericControls) do
-            b:EnableMouse(not combat);b:EnableKeyboard(not combat)
-            if combat then b:ClearFocus() end
-        end
-        c.x:EnableMouse(not combat);c.y:EnableMouse(not combat)
-        if combat then c.x:ClearFocus();c.y:ClearFocus() end
-        c.stingOpeningHealth:EnableMouse(not combat and ns.db.stingOpening)
-        c.stingOpeningHealth:EnableKeyboard(not combat and ns.db.stingOpening)
-        c.runeFirst:SetEnabled(ns.db.manaRune);c.runeHealth:SetEnabled(ns.db.manaRune and not combat)
-        c.markGlow:SetEnabled(ns.db.markReminder~="off")
-        c.markLead:SetEnabled(not combat and ns.db.markReminder~="off")
-        c.weave:SetEnabled(ns.Profile()=="sv")
-        c.markInCombat:SetEnabled(ns.db.markReminder~="off")
-        for _,key in ipairs(ns.burstOrder) do c[ns.burstOption[key]]:SetEnabled(ns.known[key]~=nil and ns.db.cooldowns) end
-        c.preview:SetText(ns.preview and "结束布局预览" or "预览提示")
-        c.reset:SetText(ns.resetArmed and "确认重置全部设置" or "重置全部设置…")
-        local fit=ns.appliedScale and ns.appliedScale<0.999
-        local positioned=ns.appliedX and (math.abs(ns.appliedX-ns.db.x)>0.1 or math.abs(ns.appliedY-ns.db.y)>0.1)
-        v.status:SetText(combat and "战斗中：布局编辑与预览已暂停。" or ns.resetArmed and "再次点击将恢复全部默认，包括循环偏好。关闭页面取消。"
-            or fit and ("屏幕空间限制：实际大小 "..math.floor(ns.appliedScale*100+0.5).."%；原始位置已保留")
-            or positioned and "位置暂时限制在当前屏幕内；原始坐标已保留。" or (ns.db.visibility=="combat" and ns.db.markReminder~="off" and not ns.db.markInCombat) and "仅战斗显示会隐藏开怪前印记；可改显隐或允许战斗中提醒。"
-            or "已保存 · 立即生效 · /hcf 可随时找回设置入口")
-        v.refreshing=false
-    end
-    panel:SetScript("OnShow",function() ns.resetArmed=false;v.Refresh() end)
-    panel:SetScript("OnHide",function() ns.resetArmed=false end)
-    v.Refresh();return v
+    controls.reset:SetPoint("LEFT",row,"LEFT",12,0)
+    rule(controls.reset,true)
+    refreshers[#refreshers+1]=function() controls.reset:SetText(ns.resetArmed and "确认恢复全部默认" or "全部恢复默认") end
 end
-function ns.RefreshOptions() for _,v in ipairs(ns.optionViews) do v.Refresh() end end
-local fallback
-local function OpenFallback()
-    if not fallback then
-        fallback=CreateFrame("Frame","HunterCueForeverOptionsWindow",UIParent,"BackdropTemplate")
-        fallback:Hide()
-        fallback:SetSize(620,620);fallback:SetPoint("CENTER");fallback:SetFrameStrata("DIALOG");fallback:SetClampedToScreen(true)
-        fallback:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8",edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1})
-        fallback:SetBackdropColor(.035,.045,.065,1);fallback:SetMovable(true);fallback:EnableMouse(true);fallback:RegisterForDrag("LeftButton")
-        fallback:SetScript("OnDragStart",function(self) if not ns.LayoutLockedByCombat() then self:StartMoving() end end)
-        fallback:SetScript("OnDragStop",function(self) self:StopMovingOrSizing() end)
-        Text(fallback,"HunterCue Forever",16,10,430,16)
-        Button(fallback,"关闭",510,8,90,function() fallback:Hide() end)
-        local v=BuildCanvas(fallback);v.panel:SetPoint("TOPLEFT",8,-40);v.panel:SetPoint("BOTTOMRIGHT",-8,8);v.panel:Show()
-        fallback:SetScript("OnHide",function() ns.resetArmed=false end)
-        if UISpecialFrames then UISpecialFrames[#UISpecialFrames+1]="HunterCueForeverOptionsWindow" end
-        ns.fallbackOptions=fallback
+
+------------------------------------------------------------------ the window
+
+local function showPage(index,keepArmed)
+    if not pages[index] then index=1 end
+    S.CloseDropdowns()
+    if not keepArmed then ns.resetArmed=false end
+    currentPage=index
+    for i,pg in ipairs(pages) do
+        if i==index then
+            pg.frame:Show()
+            pg.scroll:SetVerticalScroll(0)
+            pg.scroll.UpdateBar()
+        else
+            pg.frame:Hide()
+        end
+        navButtons[i]:SetSelected(i==index)
     end
-    fallback:SetScale(math.min(1,(UIParent:GetWidth()-24)/620,(UIParent:GetHeight()-24)/620))
-    fallback:Show();fallback:Raise();ns.RefreshOptions()
+    ns.RefreshOptions()
 end
+
+local function build()
+    win=S.Panel(UIParent,"HunterCueForeverOptionsWindow","window")
+    win:Hide()
+    win:SetSize(WIN_W,WIN_H)
+    win:SetPoint("CENTER")
+    win:SetFrameStrata("DIALOG")
+    win:SetClampedToScreen(true)
+    win:EnableMouse(true);win:SetMovable(true)
+    win:SetScript("OnShow",function() ns.resetArmed=false end)
+    win:SetScript("OnHide",function()
+        S.CloseDropdowns()
+        ns.resetArmed=false
+    end)
+    if UISpecialFrames then
+        local have=false
+        for _,n in ipairs(UISpecialFrames) do if n=="HunterCueForeverOptionsWindow" then have=true end end
+        if not have then UISpecialFrames[#UISpecialFrames+1]="HunterCueForeverOptionsWindow" end
+    end
+
+    -- left column of the navigation, top bar; the title area moves the window
+    local nav=win:CreateTexture(nil,"BORDER")
+    S.Colour(nav,C.nav)
+    nav:SetPoint("TOPLEFT",win,"TOPLEFT",1,-TOP_H)
+    nav:SetPoint("BOTTOMLEFT",win,"BOTTOMLEFT",1,1)
+    nav:SetWidth(NAV_W-1)
+    local line=win:CreateTexture(nil,"ARTWORK")
+    S.Colour(line,{1,1,1},0.07)
+    line:SetPoint("TOPLEFT",win,"TOPLEFT",1,-TOP_H)
+    line:SetPoint("TOPRIGHT",win,"TOPRIGHT",-1,-TOP_H)
+    line:SetHeight(1)
+    local top=CreateFrame("Frame",nil,win)
+    top:SetPoint("TOPLEFT",win,"TOPLEFT",0,0)
+    top:SetPoint("TOPRIGHT",win,"TOPRIGHT",-40,0)
+    top:SetHeight(TOP_H)
+    top:EnableMouse(true);top:RegisterForDrag("LeftButton")
+    top:SetScript("OnDragStart",function() win:StartMoving() end)
+    top:SetScript("OnDragStop",function()
+        win:StopMovingOrSizing()
+        -- the position is for the session: the client must not keep it in its layout cache
+        if win.SetUserPlaced then pcall(win.SetUserPlaced,win,false) end
+    end)
+    local title=S.Text(top,"HunterCue Forever",nil,"GameFontNormal")
+    title:SetPoint("LEFT",top,"LEFT",16,0)
+    S.Paint(title,C.text)
+    local version=S.Text(top,tostring(ns.version),nil,"GameFontDisableSmall")
+    version:SetPoint("LEFT",title,"RIGHT",10,-1)
+    local close=S.CloseButton(win,function() win:Hide() end)
+    close:SetPoint("TOPRIGHT",win,"TOPRIGHT",-4,-2)
+    win.top,win.title,win.version,win.close=top,title,version,close
+
+    local builders={buildRotation,buildReminders,buildLook,buildAbout}
+    for i,builder in ipairs(builders) do
+        local pg=newPage(i)
+        pages[i]=pg
+        builder(pg)
+        local b=S.NavButton(win,PAGE_TITLES[i],NAV_W-16,32,function() showPage(i) end)
+        b:SetPoint("TOPLEFT",win,"TOPLEFT",8,-TOP_H-12-(i-1)*36)
+        navButtons[i]=b
+    end
+    for _,pg in ipairs(pages) do pg.layout() end
+
+    ns.optionsWindow=win
+    ns.fallbackOptions=win
+    ns.optionControls=controls
+    ns.optionsView={pages=pages,nav=navButtons,showPage=showPage,size={WIN_W,WIN_H},
+        page=function() return currentPage end}
+end
+
+-- Makes the window show the saved settings. It only reads: the controls are painted, nothing is written.
+function ns.RefreshOptions()
+    if not win or not ns.db then return end
+    if ns.resetArmed and currentPage~=4 and win:IsShown() then
+        showPage(4,true)      -- armed from outside (/hcf reset): the confirm button must be in view
+        return
+    end
+    for i=1,#refreshers do refreshers[i]() end
+    for i=1,#enableRules do
+        local r=enableRules[i]
+        S.SetEnabled(r[1],r[2]())
+    end
+    for _,pg in ipairs(pages) do if pg.laidOut~=pg.signature() then pg.layout() end end
+end
+S.afterChange=function() ns.RefreshOptions() end     -- also puts a control back when its change was refused
+
+function ns.OpenOptions()
+    if Combat() then return false end
+    if not ns.db then return false end
+    if not win then build() end
+    win:SetScale(math.min(1,(UIParent:GetWidth()-24)/WIN_W,(UIParent:GetHeight()-24)/WIN_H))
+    win:Show();win:Raise()
+    showPage(currentPage)
+    return true
+end
+
+------------------------------------------------------------------ entry in the game's settings list
+
 function ns.InitOptions()
-    local v=BuildCanvas(UIParent)
+    local panel=CreateFrame("Frame",nil,UIParent);panel:Hide()
+    local t=panel:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
+    t:SetPoint("TOPLEFT",16,-16);t:SetText("HunterCue Forever  "..tostring(ns.version))
+    local d=panel:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+    d:SetPoint("TOPLEFT",16,-44);d:SetText("设置在独立窗口中调整，也可输入 /hcf 打开。")
+    panel.open=S.Button(panel,"打开设置",160,function()
+        if Combat() then return end
+        CloseGameSettings()
+        ns.OpenOptions()
+    end)
+    panel.open:SetPoint("TOPLEFT",16,-72)
+    ns.optionsLauncher=panel
     local ok=pcall(function()
-        local category=Settings.RegisterCanvasLayoutCategory(v.panel,"HunterCue Forever")
+        local category=Settings.RegisterCanvasLayoutCategory(panel,"HunterCue Forever")
         Settings.RegisterAddOnCategory(category);ns.optionsCategory=category:GetID()
     end)
     if not ok then ns.optionsCategory=nil end
-    v.panel:Hide() -- registration is not a request to open configuration at login
-end
-function ns.OpenOptions()
-    if ns.LayoutLockedByCombat() then return false end
-    if ns.optionsCategory and Settings and type(Settings.OpenToCategory)=="function" then
-        local ok=pcall(Settings.OpenToCategory,ns.optionsCategory)
-        if ok then ns.RefreshOptions();return true end
-    end
-    OpenFallback();return true
+    panel:Hide() -- registration is not a request to open configuration at login
 end

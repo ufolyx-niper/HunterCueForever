@@ -95,46 +95,33 @@ local function Render()
     local key=preview and "arcane" or lastOutput.key
     if key=="mark" or key=="sting" or key=="auto" then key=nil end
     mainButton:SetShown(visible and key~=nil);mainButton:EnableMouse(visible and key~=nil and not preview and not lastState.inCombat)
-    local wait=not preview and lastOutput.wait==true
-    local caption=key and names[key]
-    if caption and lastOutput.stop and not preview then caption="停步"..caption
-    elseif caption and wait and not lastOutput.waitRemaining then
-        local code=lastOutput.waitCode
-        local reason=ns.waitText[code] or "核对"
-        if code=="gcd" then caption=reason
-        elseif code=="own" then caption=caption..reason
-        else caption=reason..caption end
-    end
-    if not key and lastState.target and lastState.playerAlive then
-        caption=lastOutput.tooLate and "即将结束" or lastState.casting and "施法中" or lastState.scanBlocked and "确认中"
-            or lastState.ranged==false and "调距离" or lastState.moving and "移动中" or "等待"
-    end
-    local compact=ns.db.mainSize<44 and key and ns.db.previewNumbers and (preview or (not lastOutput.stop and wait and lastOutput.waitRemaining and lastOutput.waitRemaining>0))
+    -- Colour: press this next. Grey: nothing is ready by then, this is the soonest.
+    local grey=not preview and lastOutput.grey==true
+    local seconds=preview and 2 or grey and lastOutput.remaining or nil
+    local digits=ns.db.previewNumbers and type(seconds)=="number" and seconds>0
+    local caption=key and names[key] or (not preview and lastState.target and lastState.playerAlive and lastOutput.text) or nil
+    local compact=ns.db.mainSize<44 and key and digits
     ns.actionLabel:SetShown(visible and ns.db.cueLabels and caption~=nil and not compact)
     if caption then
-        if ns.db.mainSize<44 and key and wait and not lastOutput.waitRemaining then
-            caption=lastOutput.waitCode=="gcd" and "公冷" or ns.waitText[lastOutput.waitCode] or "核对"
-        end
         ns.actionLabel:SetText(caption)
-        if wait or not key then ns.actionLabel:SetTextColor(1,.84,.38) else ns.actionLabel:SetTextColor(1,1,1) end
+        if grey or not key then ns.actionLabel:SetTextColor(1,.84,.38) else ns.actionLabel:SetTextColor(1,1,1) end
     end
     if key then
         local id=ns.known[key]
         if key~=displayedKey or id~=displayedID or preview~=wasPreview then
             icon:SetTexture(ns.SpellIcon(key));displayedKey=key;displayedID=id
         end
-        local seconds=preview and 2 or lastOutput.waitRemaining
-        icon:SetDesaturated(wait)
-        ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
-        local showDigits=(preview or lastOutput.wait) and not (not preview and lastOutput.stop and ns.db.cueLabels and ns.db.mainSize<44) and ns.db.previewNumbers and type(seconds)=="number" and seconds>0
-        if showDigits then
-            ns.waitDigits:SetText((lastOutput.estimated and "~" or "")..(lastOutput.comparison and seconds<1 and string.format("%.1f",math.ceil(seconds*10)/10) or math.ceil(seconds)))
+        local drawn=ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
+        -- A colour icon that still has a wait must carry a sweep. If none can be drawn, show it grey.
+        icon:SetDesaturated(grey or (not preview and (lastOutput.needMask==true or lastOutput.mask~=nil) and not drawn))
+        if digits then
+            ns.waitDigits:SetText((lastOutput.estimated and not preview and "~" or "")..math.ceil(seconds))
             if ns.waitDigits.hcfSize~=ns.db.previewFontSize then
                 local path,_,flags=ns.waitDigits:GetFont()
                 if path then ns.waitDigits:SetFont(path,ns.db.previewFontSize,flags);ns.waitDigits.hcfSize=ns.db.previewFontSize end
             end
         end
-        ns.waitDigits:SetShown(showDigits==true)
+        ns.waitDigits:SetShown(digits==true)
         local font=cd.GetCountdownFontString and cd:GetCountdownFontString()
         if font and font.GetFont and font.SetFont and (font~=cd.hcfFontObject or cd.hcfFontSize~=ns.db.previewFontSize) then
             local path,_,flags=font:GetFont()
@@ -152,7 +139,7 @@ local function Render()
     wasPreview=preview
     local ready=ns.BurstReady(lastState);local mark,canMark=ns.MarkCue(lastState)
     if preview then mark="missing";canMark=true end
-    ready.mark=mark~=nil and (mark~="unknown" or ns.db.cueLabels)
+    ready.mark=mark~=nil
     local enabled={};for _,k in ipairs(slots) do enabled[k]=true end
     for _,k in ipairs(ns.reminderOrder) do
         local b=buttons[k]
@@ -164,8 +151,7 @@ local function Render()
             local soon=mark=="soon"
             b.icon:SetDesaturated(not canMark and not soon)
             ns.markLabel:SetShown(shown and ns.db.cueLabels)
-            ns.markLabel:SetText(soon and "|cffffcb47将到期|r" or mark=="unknown" and "|cffcccccc未确认|r"
-                or canMark and "|cffff6666缺印记|r" or "|cffffcc99缺印记|r")
+            ns.markLabel:SetText(soon and "|cffffcb47将到期|r" or canMark and "|cffff6666缺印记|r" or "|cffffcc99缺印记|r")
             ns.SetGlow(b,shown and ns.db.markGlow and (canMark or soon),b.visualSize or ns.db.burstSize)
         elseif ns.burstOption[k] then ns.SetGlow(b,shown and ns.db.burstGlow,b.visualSize or ns.db.burstSize) end
     end

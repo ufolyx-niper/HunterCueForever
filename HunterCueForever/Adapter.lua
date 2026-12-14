@@ -48,7 +48,7 @@ local function SpellAPI(name,...)
     return Call(C_Spell and C_Spell[name],...)
 end
 ns.known={};ns.cooldownCache={};ns.fences={};ns.pending={};ns.inferred={};ns.attempts={};ns.generation=0
-ns.usableHistory={};ns.gcdPreviewSamples=0
+ns.successAt={};ns.markSeen={}
 ns.hawks={};ns.seenSuccess={}
 local function TrimRecords(records,now)
     local count,oldest,oldestAt=0,nil,nil
@@ -72,16 +72,15 @@ end
 function ns.SaveHawks()
     if ns.hawkState then HunterCueHawkState=ns.HawkTracker.Export(ns.hawkState,Now(),Num(Call(GetServerTime))) end
 end
-local shotTimes,lifeSample={},nil
 function ns.ResetTracking(full)
-    shotTimes={};lifeSample=nil
     ns.ResetStingRetry()
-    ns.usableHistory={}
+    ns.successAt={}
+    if full then ns.markSeen={} end
     ns.cooldownCache={};ns.fences={};ns.pending={};ns.inferred={};ns.attempts={}
     if full then ns.ResetHawks(0);ns.seenSuccess={} end
     ns.lastAuto=nil;ns.meleeSince=nil;ns.lastError=nil;ns.generation=ns.generation+1
     ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=nil;ns.lastActionKey=nil;ns.lastBurstAt=nil
-    if ns.ClearRecommendation then ns.ClearRecommendation() end
+    if ns.ClearRotation then ns.ClearRotation() end
 end
 local function CommitSpells(known,ids,uncertain,readable)
     local mapChanged=false
@@ -103,7 +102,7 @@ end
 function ns.ScanSpells(switch)
     local now=Now()
     if Call(InCombatLockdown)==true then ns.scanPending=true;return end
-    if switch and not ns.talentSwitchPending then ns.talentSwitchPending=true;ns.scanTries=0;ns.ClearRecommendation() end
+    if switch and not ns.talentSwitchPending then ns.talentSwitchPending=true;ns.scanTries=0;if ns.ClearRotation then ns.ClearRotation() end end
     local known,ids,uncertain={},{},{};local readable=true
     for key,ranks in pairs(ns.spells) do
         local learned={}
@@ -216,8 +215,6 @@ local estimatedGCD
 local timedShots={arcane=true,aimed=true,multi=true,sniper=true,hawk=true}
 local function RecordShotTimer(key,id,now)
     if not timedShots[key] then return end
-    if key=="arcane" or key=="aimed" or key=="sniper" then shotTimes[key]=now end
-    if key=="multi" then shotTimes.aimed=nil end
     local base,gcd=Pair(GetSpellBaseCooldown,id)
     base=Num(base);gcd=Num(gcd)
     if base and base>0 and base<=60000 then
@@ -258,12 +255,18 @@ local function Availability(key,id,gcd,now)
         elseif clear==true and combined==nil then combined=false end
     end
     local facts={combinedActive=combined,sampledAt=now,observedCD=cd.active and not gcdOnly and cd.rate==1 and cd.duration or nil,ownDuration=object,syncing=ns.fences[key]~=nil and now<ns.fences[key]}
-    if zero==true then remaining=0;gcdOnly=gcd.active==true;facts.ownClear=true;facts.ownActive=false
+    -- One precedence for every combination: a positive spell-only remainder
+    -- means the spell is cooling down, whatever the other reads say.
+    if ownRemaining and ownRemaining>0 then
+        remaining=ownRemaining;gcdOnly=false;facts.ownClear=false;facts.ownActive=true
+    elseif zero==true then remaining=0;gcdOnly=gcd.active==true;facts.ownClear=true;facts.ownActive=false
     elseif zero==false then
         facts.ownClear=false;facts.ownActive=true
         -- The ordinary timer may be reporting only GCD. A native nonzero
         -- own cooldown outranks that classification, including stale flags.
         remaining=ownRemaining or (not gcdOnly and remaining or nil);gcdOnly=false
+        -- A running cooldown cannot have zero left: the two clocks disagree.
+        if remaining and remaining<=0 then remaining=nil end
     else
         if ownRemaining then remaining=ownRemaining end
         if gcdOnly or combined==false then facts.ownClear=true;facts.ownActive=false
@@ -275,16 +278,10 @@ local function Availability(key,id,gcd,now)
     elseif estimate and facts.ownActive and remaining==nil then
         remaining=estimate.ends-now;facts.estimated=true
     end
-    facts.blocked=not ok or cd.enabled~=true or facts.syncing
-    local previous=ns.usableHistory[key]
-    if main and usable==true and oom==false and not facts.blocked then
-        ns.usableHistory[key]={id=id,at=now}
-    elseif main and usable==false and oom==false and ok and gcd.active==true and gcdOnly and not facts.blocked
-        and previous and previous.id==id and now>=previous.at and now-previous.at<=2.5 then
-        facts.gcdPreview=true;ns.gcdPreviewSamples=ns.gcdPreviewSamples+1
-    elseif main then ns.usableHistory[key]=nil end
-    -- Keep the live usability fact false. Only the separate preview clone may
-    -- use gcdPreview, and only until this GCD ends and facts are read again.
+    -- Two separate reasons: the read itself failed or the spell is disabled,
+    -- and the short fence after a cast. Rotation.lua treats them differently.
+    facts.unavailable=not ok or cd.enabled~=true
+    facts.blocked=facts.unavailable or facts.syncing
     if not ok then return nil,remaining,oom,usable,nil,facts end
     if usable~=true or oom==true or facts.syncing or cd.enabled==false then return false,remaining,oom,usable,false,facts end
     if cd.enabled~=true then return nil,remaining,oom,usable,nil,facts end
@@ -353,17 +350,34 @@ local function Aura(key)
     end
     return nil -- bounded/partial enumeration cannot prove absence.
 end
+local RecordMark
 local function TargetIdentity()
     local guid=Call(UnitGUID,"target")
     local name,realm=Pair(UnitName,"target")
     if type(guid)~="string" or type(name)~="string" then return nil end
     return {guid=guid,name=name,full=type(realm)=="string" and realm~="" and name.."-"..realm or name}
 end
+-- Hunter's Mark lasts two minutes. Records are keyed by target GUID and
+-- survive target switches. They are written by this player's paired casts,
+-- and by a readable debuff whose remaining time is also readable (any
+-- hunter's). A Mark seen without a readable end writes nothing.
+local MARK_DURATION=120
+function RecordMark(guid,expires,now)
+    ns.markSeen[guid]=expires
+    local count,oldest,oldestAt=0,nil,nil
+    for k,v in pairs(ns.markSeen) do
+        if v<=now then ns.markSeen[k]=nil
+        else
+            count=count+1
+            if not oldestAt or v<oldestAt then oldest=k;oldestAt=v end
+        end
+    end
+    if count>32 and oldest then ns.markSeen[oldest]=nil end
+end
 function ns.TargetChanged()
     ns.ResetStingRetry()
-    ns.usableHistory={}
     ns.generation=ns.generation+1;ns.inferred={};ns.pending={};ns.attempts={};ns.meleeSince=nil;ns.lastAuto=nil
-    if ns.ClearRecommendation then ns.ClearRecommendation() end
+    if ns.ClearRotation then ns.ClearRotation() end
 end
 function ns.Sent(unit,targetName,guid,id)
     unit=ns.Clean(unit);targetName=ns.Clean(targetName);guid=ns.Clean(guid);id=ns.Clean(id)
@@ -398,7 +412,10 @@ function ns.Succeeded(unit,guid,id)
         and now>=ns.hawkState.lastSuccess and now-ns.hawkState.lastSuccess<.15 then return end
     RecordShotTimer(key,id,now)
     local isBurst=ns.burstOption[key]~=nil
-    for _,k in ipairs(ns.family[key] or {key}) do ns.cooldownCache[k]=nil;ns.fences[k]=now+(isBurst and 1 or 0.25) end
+    for _,k in ipairs(ns.family[key] or {key}) do
+        ns.cooldownCache[k]=nil;ns.fences[k]=now+(isBurst and 1 or 0.25)
+        if not isBurst and key~="auto" then ns.successAt[k]=now end
+    end
     if isBurst then ns.lastBurstAt=now
     elseif key~="auto" then
         ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=now
@@ -420,12 +437,30 @@ function ns.Succeeded(unit,guid,id)
         local previous=ns.attempts[key]
         ns.attempts[key]={at=now,failures=previous and previous.failures or 0,
             pauseUntil=previous and previous.pauseUntil or 0,checked=false}
+        if key=="mark" then RecordMark(target.guid,now+MARK_DURATION,now) end
     end
 end
 local function AuraState(key,now,observe)
     local active,remaining=Aura(key)
     if key=="sting" and observe then ns.ObserveStingResult(now,active) end
     local attempt=ns.attempts[key]
+    if key=="mark" then
+        -- A readable debuff list is the truth and also seeds the record used
+        -- while it is hidden in combat.
+        local guid=Call(UnitGUID,"target")
+        if type(guid)~="string" then guid=nil end
+        if active==true then
+            if guid and remaining then RecordMark(guid,now+remaining,now) end
+        elseif active==false then
+            if guid then ns.markSeen[guid]=nil end
+        else
+            if not guid then return nil,false end
+            local expires=ns.markSeen[guid]
+            if expires and expires>now then return true,true,false,expires-now end
+            ns.markSeen[guid]=nil
+            return false,true,false
+        end
+    end
     if active==true then ns.attempts[key]=nil;return true,false,false,remaining end
     if active==false and attempt then
         if not attempt.checked and now-attempt.at>=2 then
@@ -435,7 +470,6 @@ local function AuraState(key,now,observe)
         return false,false,now<attempt.pauseUntil
     end
     if active~=nil then return active,false,false end
-    if key=="mark" then return nil,false end
     local estimate=ns.inferred[key];local target=TargetIdentity()
     if estimate and target and target.guid==estimate.target and estimate.generation==ns.generation then
         return now<estimate.expires,true
@@ -640,7 +674,7 @@ function ns.EffectiveTargets(s)
     local probes={};local ranged=ns.known.arcane or ns.known.auto
     if ranged then probes[#probes+1]=ranged end
     for _,key in ipairs({"raptor","mongoose","strider"}) do if ns.known[key] then probes[#probes+1]=ns.known[key] end end
-    local checkIsolation=s.spec=="sv" and s.weave=="aggressive"
+    local checkIsolation=false
     local key=table.concat(probes,":")..(checkIsolation and ":isolated" or "");local c=ns.targetScan
     if not c or c.key~=key or s.now<c.at or s.now-c.at>=.5 then
         c=TargetScan(probes,checkIsolation);c.at=s.now;c.key=key;ns.targetScan=c
@@ -748,94 +782,12 @@ function ns.TrackingIcon(s)
 end
 local trackingTalentEvents={PLAYER_ENTERING_WORLD=true,PLAYER_TALENT_UPDATE=true,ACTIVE_TALENT_GROUP_CHANGED=true,
     CHARACTER_POINTS_CHANGED=true,SPELLS_CHANGED=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_LIST_UPDATED=true}
--- The first rank spell is 19454. Never infer talent ranks from cast gaps.
-local function ArcaneCycle(p)
-    local observed=p and p.observedCD
-    if observed and observed>=4.5 and observed<=6 then return observed end
-    local config=TalentConfig();if not config then return end
-    local node=Call(C_Traits and C_Traits.GetNodeInfo,config,105006)
-    local rank=Num(Field(node,"activeRank"))
-    if Field(node,"ID")==105006 and rank and rank>=0 and rank<=5 and rank==math.floor(rank)
-        and (rank==0 or Field(Field(node,"activeEntry"),"entryID")==129670) then return 6-.3*rank end
-end
--- Only readable target HP. Never sample a rendered opacity or a secret value.
-local function Lifetime(s)
-    local hp=Num(Call(UnitHealth,"target"));local top=Num(Call(UnitHealthMax,"target"))
-    local now=s.now
-    if not hp or not top or top<=0 or hp<=0 or hp>top or not s.inCombat then lifeSample=nil;return end
-    local a=lifeSample
-    if not a or a.gen~=s.generation or a.max~=top or hp>a.last or now-a.at>8 or now<a.at then
-        a={gen=s.generation,max=top,at=now,hp=hp,last=hp,hits=0};lifeSample=a
-    end
-    if hp<a.last then a.last=hp;a.hits=a.hits+1;a.hitAt=now end
-    if a.hits>=3 and now-a.at>=2 and now-a.hitAt<1.5 then
-        local life=hp*(now-a.at)/(a.hp-hp)
-        if life<30 then return life end
-    end
-end
-local function HasteEnd(now)
-    local earliest
-    for _,id in ipairs({3045,6150,26297,20554}) do
-        local aura=Call(C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID,id)
-        local expires=Num(Field(aura,"expirationTime"))
-        if expires and expires>now then earliest=math.min(earliest or expires,expires) end
-    end
-    return earliest
-end
--- Relative damage proxies, not expected combat numbers. Adjust the sample
--- ratios for readable RAP using the normalized ranged AP term (2.8 / 14)
--- and Arcane share. Hold the weapon component and armor profile constant.
-local function ShotWeights()
-    local weights={1,1.74,2.03}
-    if type(UnitRangedAttackPower)~="function" then return weights end
-    local ok,base,plus,minus=pcall(UnitRangedAttackPower,"player")
-    if not ok then return weights end
-    base=Num(ns.Clean(base));plus=Num(ns.Clean(plus));minus=Num(ns.Clean(minus))
-    if not base or not plus or not minus or base+plus+minus<=0 then return weights end
-    local ap=base+plus+minus
-    local ratio=(196+.105*2400)/(196+.105*ap)
-    weights[2]=weights[2]*ratio*(140+.2*ap+359)/(140+.2*2400+359)
-    weights[3]=weights[3]*ratio*(140+.2*ap+590)/(140+.2*2400+590)
-    return weights
-end
-local function ShotInputs(s)
-    if not ns.db.shotPlanning or not ns.PlanShots or s.spec~="mm" or s.targets~=1 or not s.target or s.scanBlocked then return end
-    local spells=s.spells
-    -- Model calibrated for trained endgame shots only.
-    if not spells.arcane or spells.arcane.id~=14287 or not spells.aimed or spells.aimed.id~=20904
-        or (spells.sniper and spells.sniper.id~=1310786) then return end
-    local rate,quiver=Pair(GetRangedHaste)
-    local base=1+math.max(0,Num(quiver) or 0)/100
-    local speed=base+math.max(0,Num(rate) or 0)/100
-    local arc=ArcaneCycle(spells.arcane)
-    local m={cast={0},normal={0,2/base,4/base},arcCD=arc,life=Lifetime(s),
-        value=ShotWeights(),hasteUntil=HasteEnd(s.now)}
-    for i,k in ipairs({"arcane","aimed","sniper"}) do
-        local p=spells[k]
-        local nominal=i==2 and 2 or 4
-        if i>1 then
-            local ms=p and p.castMS
-            -- A non-base, adjusted client duration wins. Never haste it twice.
-            m.cast[i]=ms and ms>0 and ms<=8000 and ms~=nominal*1000 and ms/1000 or nominal/speed
-        end
-        if p then
-            if p.ownClear and not p.syncing then shotTimes[k]=nil end
-            local used=shotTimes[k]
-            local cycle=i==1 and arc or i==2 and 6 or i==3 and 15 or nil
-            if used and used<=s.now then
-                p.usedAt=used
-                if cycle and p.ownActive and used+cycle>s.now then p.modelEnd=used+cycle end
-            end
-        end
-    end
-    return m
-end
 function ns.Snapshot(observeSting)
     local now=Now();local db=ns.db
     ns.ResolvePendingScan()
     ns.ReadHawkSlots()
-    local s={now=now,spells={},spec=ns.Profile(),mode=db.mode,targets=db.targets,
-        cooldowns=db.cooldowns,traps=db.traps,weave=db.weave,hawks={},readiness=false,stingEnabled=db.stingEnabled}
+    local s={now=now,spells={},spec=ns.Profile(),targets=db.targets,targetsManual=db.targets,aoeVolley=db.aoeVolley,
+        cooldowns=db.cooldowns,hawks={},readiness=false,stingEnabled=db.stingEnabled}
     for _,h in ipairs(ns.hawks) do s.hawks[#s.hawks+1]={arrives=h.arrives,expires=h.expires} end
     s.hawkPhase=ns.hawkState and ns.hawkState.phase
     s.hawkUnknown=not ns.known.hawk and ns.unknownSpells and ns.unknownSpells.hawk
@@ -849,7 +801,6 @@ function ns.Snapshot(observeSting)
             s.selectionBlockedUntil=untilTime
         end
     end
-    s.stableRecommendations=db.stableRecommendations
     s.burstRacial=db.burstRacial;s.burstRapid=db.burstRapid;s.burstWrath=db.burstWrath
     s.markReminder=db.markReminder;s.markInCombat=db.markInCombat
     s.classification=Call(UnitClassification,"target");s.targetInCombat=Call(UnitAffectingCombat,"target")
@@ -923,7 +874,7 @@ function ns.Snapshot(observeSting)
         -- Base cooldown ignores talented reductions. Do not sort MM by it.
         if s.spec=="mm" and facts.estimated then remaining=nil;facts.estimated=nil end
         s.spells[key]={id=id,ready=ready,remaining=remaining,oom=oom,range=range,usable=usable,burstReady=burstReady,burstReason=burstReason,
-            queued=Call(IsCurrentSpell,id),cost=Cost(id)}
+            queued=Call(IsCurrentSpell,id),cost=Cost(id),succeededAt=ns.successAt[key]}
         for k,v in pairs(facts or {}) do s.spells[key][k]=v end
         if key~="auto" and ready~=nil then s.readiness=true end
     end
@@ -939,14 +890,6 @@ function ns.Snapshot(observeSting)
     s.sting,s.stingEstimated,s.stingRemaining=stingActive,stingEstimated,stingRemaining
     s.markPending=ns.attempts.mark~=nil and now-ns.attempts.mark.at<2
     s.stingQuietReason=ns.StingQuietReason(now)
-    s.shotModel=ShotInputs(s)
-    -- SUCCEEDED may precede the GCD readback. Only project an instant
-    -- action in the short adapter fence, never light a second spell here.
-    if s.shotModel and not s.casting and s.lastActionKey=="arcane" and s.lastActionAt
-        and now>=s.lastActionAt and now-s.lastActionAt<1.5 and
-        ((not s.gcd and s.spells.arcane.syncing) or (s.gcd and not s.gcdRemaining)) then
-        s.gcd=true;s.gcdRemaining=1.5-(now-s.lastActionAt);s.gcdEstimated=true
-    end
     return s
 end
 function ns.SpellName(key)
@@ -968,38 +911,43 @@ function ns.DrawCooldown(frame,key)
     end
     frame:Clear()
 end
+-- Colour: a mask for the wait until the player can act. Grey: a countdown.
+-- Returns whether anything was drawn.
 function ns.DrawMainCooldown(frame,key,s,out,preview)
-    local now=s.now or Now();local remaining=out.waitRemaining
-    if preview then remaining=2 end
-    local numeric=false
-    local shown=false
-    if (out.wait or preview) and type(remaining)=="number" and remaining>0 then
-        local timerKey=key..":"..tostring(ns.known[key] or 0)
-        local ending=now+remaining
-        if preview then timerKey="preview";ending=now+2 end
-        if frame.hcfTimerKey~=timerKey or not frame.hcfTimerEnd or math.abs(frame.hcfTimerEnd-ending)>.05 then
-            frame.hcfTimerKey=timerKey;frame.hcfTimerEnd=ending;frame.hcfTimerStart=now
+    local now=s.now or Now()
+    local shown,nativeNumbers=false,false
+    local function Timer(kind,start,duration)
+        if frame.hcfTimerKind~=kind or not frame.hcfTimerStart or math.abs(frame.hcfTimerStart+frame.hcfTimerSpan-start-duration)>.05 then
+            frame.hcfTimerKind=kind;frame.hcfTimerStart=start;frame.hcfTimerSpan=duration
         end
-        shown=pcall(frame.SetCooldown,frame,frame.hcfTimerStart,frame.hcfTimerEnd-frame.hcfTimerStart)
-        numeric=shown
-    else
-        frame.hcfTimerKey=nil;frame.hcfTimerEnd=nil;frame.hcfTimerStart=nil
-        local p=s.spells and s.spells[key]
-        local object=out.waitSource=="gcd" and s.gcdDuration or out.waitSource=="own" and p and p.ownDuration
-        if out.wait and object and frame.SetCooldownFromDurationObject then
-            shown=pcall(frame.SetCooldownFromDurationObject,frame,object)
-        end
+        return pcall(frame.SetCooldown,frame,frame.hcfTimerStart,frame.hcfTimerSpan)
     end
-    if not shown and (out.wait or out.nativeOnly) and not preview and not out.castPreview and not out.stop then
-        local object=SpellAPI("GetSpellCooldownDuration",ns.known[key],false)
-        if object and frame.SetCooldownFromDurationObject then
-            shown=pcall(frame.SetCooldownFromDurationObject,frame,object)
-        end
+    local function Native(object)
+        frame.hcfTimerKind=nil
+        return object~=nil and frame.SetCooldownFromDurationObject~=nil
+            and pcall(frame.SetCooldownFromDurationObject,frame,object)
     end
+    local p=s.spells and s.spells[key]
+    if preview then shown=Timer("preview",now,2)
+    elseif out.grey then
+        if type(out.remaining)=="number" and out.remaining>0 then shown=Timer("grey:"..key,now,out.remaining)
+        else
+            shown=Native(p and p.ownDuration) or Native(SpellAPI("GetSpellCooldownDuration",ns.known[key],false))
+            nativeNumbers=shown
+        end
+    elseif out.mask=="cast" and out.maskStart and out.maskDuration and out.maskDuration>0 then
+        shown=Timer("cast",out.maskStart,out.maskDuration)
+    elseif out.mask=="gcd" then
+        shown=Native(s.gcdDuration)
+        if not shown and out.maskStart and out.maskDuration and out.maskDuration>0 then shown=Timer("gcd",out.maskStart,out.maskDuration) end
+    elseif out.mask=="own" and out.maskStart and out.maskDuration and out.maskDuration>0 then
+        shown=Timer("own:"..key,out.maskStart,out.maskDuration)
+    elseif out.mask=="spell" then
+        shown=Native(SpellAPI("GetSpellCooldownDuration",ns.known[key],false))
+    else frame.hcfTimerKind=nil end
     if not shown then frame:Clear() end
-    local compactLabel=ns.db.cueLabels and ns.db.mainSize<44 and out.wait and not remaining
-    frame:SetHideCountdownNumbers(not (not compactLabel and ns.db.previewNumbers and shown and not remaining and (out.wait or out.nativeOnly)))
-    return numeric
+    frame:SetHideCountdownNumbers(not (nativeNumbers and ns.db.previewNumbers and not (ns.db.cueLabels and ns.db.mainSize<44)))
+    return shown
 end
 function ns.SavePosition(x,y)
     ns.db.x=x;ns.db.y=y
@@ -1012,62 +960,6 @@ function ns.HawkStatus()
     Say("雄鹰阶段："..(t.phase==nil and "未知，等待实际施放或消失确认" or t.phase==2 and "下一发奥术" or "下一发雄鹰").." / "..t.reason)
     for i,h in ipairs(t.records) do Say("鹰 "..i.."："..h.source.." / "..string.format("%.1f",math.max(0,h.expires-Now())).." 秒 / 槽 "..(h.slot or "未知")) end
 end
--- Native combat log is shared with DBM and /combatlog. Never claim an
--- already running stream. Only a confirmed successful start grants ownership.
-local studyStart,studyEnd=1795669200,1795986000
-local studyOwned,studyElapsed=false,0
-local studyState="未启用"
-local function StudyClock()
-    return Num(Call(GetServerTime))
-end
-function ns.StudyStatus()
-    local t=StudyClock()
-    if not studyOwned and t and t>=studyEnd then return "采样期已结束" end
-    return studyState
-end
-local function ReleaseStudy(reason)
-    if studyOwned then
-        if Call(LoggingCombat,false)~=false then
-            studyState="停止尚未确认（接口可能限流）"
-            return
-        end
-        studyOwned=false
-    end
-    studyState=reason
-end
-local function UpdateStudy()
-    if not ns.db.studyLogging then ReleaseStudy("未启用");return end
-    local t=StudyClock()
-    if not t then ReleaseStudy("服务器时间不可读，暂停采样");return end
-    if t>=studyEnd then
-        ns.db.studyLogging=false
-        ReleaseStudy("采样期已结束")
-        return
-    end
-    if t<studyStart then ReleaseStudy("采样期尚未开始");return end
-    if type(LoggingCombat)~="function" then studyState="当前客户端无战斗日志接口";return end
-    local active=Call(LoggingCombat) -- zero arguments: an explicit nil may disable logging
-    if active==true then
-        studyState=studyOwned and "记录中" or "沿用已开启的战斗日志"
-    elseif active==false then
-        studyOwned=Call(LoggingCombat,true)==true
-        studyState=studyOwned and "记录中" or "开启尚未确认，将重试"
-    else
-        studyState="日志状态暂不可读，将重试"
-    end
-end
-function ns.SyncStudy()
-    studyElapsed=0
-    UpdateStudy()
-end
-local function TickStudy(elapsed)
-    if not ns.db.studyLogging and not studyOwned then return end
-    studyElapsed=studyElapsed+elapsed
-    -- Querying LoggingCombat is itself rate-limited, shared across addons.
-    if studyElapsed>=12 then ns.SyncStudy() end
-end
--- Diagnostics only: no GUID, name, native object, or persisted combat record.
-local lastValid
 local function Yes(v)
     if v==nil then return "未知" end
     return v and "是" or "否"
@@ -1078,35 +970,11 @@ local function Clocks(s)
 end
 local function ShotText(s,key)
     local p=s.spells[key]
-    if not p or p.missing then return ns.SpellName(key).." 未学或未识别" end
+    if not p then return ns.SpellName(key).." 未学或未识别" end
     local cd=p.combinedActive==nil and "未知" or p.combinedActive and "进行中" or "已结束"
-    return ns.SpellName(key).." / 射程内 "..Yes(p.range).." / 可用 "..Yes(p.usable)
-        .." / 自身冷却结束 "..Yes(p.ownClear).." / 含公共冷却 "..cd.." / 同步 "..Yes(p.syncing)
-        ..(p.instant~=nil and (" / 瞬发 "..Yes(p.instant)) or "")
-end
-local function CueText(out)
-    return (out.key and out.key~="auto" and ns.SpellName(out.key) or "未确认")
-        ..(out.waitCode and " / "..ns.waitText[out.waitCode] or out.verifiedNow and " / 完整冷却已结束" or "")
-end
-local function Remember(s,out)
-    if not s.target or not s.inCombat then
-        if lastValid and s.now-lastValid.at>15 then lastValid=nil end
-        return
-    end
-    -- Keep only small, sanitized scalar fields. Format strings on demand.
-    local v=lastValid or {spells={arcane={},multi={}}}
-    v.at=s.now;v.gcdKnown=s.gcdKnown;v.gcd=s.gcd;v.moving=s.moving;v.casting=s.casting
-    v.key=out.key;v.waitCode=out.waitCode;v.verifiedNow=out.verifiedNow
-    if v.scan~=ns.targetStatus then v.scan=ns.targetStatus;v.targets=ns.TargetStatusText() end
-    for key,data in pairs(v.spells) do
-        local p=s.spells[key]
-        data.missing=not p
-        if p then
-            data.range=p.range;data.usable=p.usable;data.ownClear=p.ownClear
-            data.combinedActive=p.combinedActive;data.syncing=p.syncing;data.instant=p.instant
-        end
-    end
-    lastValid=v
+    return ns.SpellName(key).." / 射程内 "..Yes(p.range).." / 可用 "..Yes(p.usable).." / 蓝量不足 "..Yes(p.oom)
+        .." / 自身冷却结束 "..Yes(p.ownClear)..(type(p.remaining)=="number" and string.format("（剩 %.1f 秒）",p.remaining) or "")
+        .." / 含公共冷却 "..cd..(p.instant~=nil and (" / 瞬发 "..Yes(p.instant)) or "")
 end
 function ns.Command(message)
     if not ns.db then Say("需要 Forever 客户端上的猎人角色。");return end
@@ -1114,21 +982,17 @@ function ns.Command(message)
     if cmd=="" or cmd=="config" or cmd=="options" then
         if ns.LayoutLockedByCombat() then Say("请脱战后打开设置。");return end
         if ns.OpenOptions then ns.OpenOptions() end;return
-    elseif cmd=="sample" then
-        if arg=="on" or arg=="off" then ns.SetOption("studyLogging",arg=="on") end
-        Say("毒蛇日志采样："..ns.StudyStatus().."。/hcf sample on 或 off")
+    elseif cmd=="probe" then
+        if ns.ProbeReport then for _,line in ipairs(ns.ProbeReport()) do Say(line) end end
         return
+    elseif cmd=="mode" or cmd=="weave" or cmd=="traps" or cmd=="stable" or cmd=="sample" then
+        Say("该选项已在 2.0 移除。");return
     elseif cmd=="spec" and ns.specNames[arg] then ns.db.spec=arg;ns.ResetTracking()
-    elseif cmd=="mode" and arg=="next" then
-        ns.db.mode=({balanced="conserve",conserve="burst",burst="balanced"})[ns.db.mode]
     elseif cmd=="targets" and arg=="next" then ns.db.targets=({[0]=1,[1]=3,[3]=6,[6]=0})[ns.db.targets];ns.ResetTargets()
     elseif cmd=="targets" and arg=="auto" then ns.db.targets=0;ns.ResetTargets()
-    elseif cmd=="mode" and ns.modeNames[arg] then ns.db.mode=arg
     elseif cmd=="targets" and (arg=="1" or arg=="3" or arg=="6") then ns.db.targets=tonumber(arg);ns.ResetTargets()
-    elseif cmd=="weave" and (arg=="normal" or arg=="aggressive") then ns.db.weave=arg;ns.ResetTracking()
-    elseif (cmd=="burst" or cmd=="traps") and (arg=="on" or arg=="off") then
-        ns.db[cmd=="burst" and "cooldowns" or "traps"]=arg=="on"
-    elseif cmd=="stable" and (arg=="on" or arg=="off") then ns.db.stableRecommendations=arg=="on"
+    elseif cmd=="burst" and (arg=="on" or arg=="off") then ns.db.cooldowns=arg=="on"
+    elseif cmd=="volley" and (arg=="on" or arg=="off") then ns.db.aoeVolley=arg=="on"
     elseif cmd=="show" then ns.db.enabled=true
     elseif cmd=="hide" then ns.db.enabled=false
     elseif cmd=="lock" then
@@ -1145,23 +1009,16 @@ function ns.Command(message)
     elseif cmd=="hawks" then ns.ReadHawkSlots(nil,true);ns.HawkStatus();return
     elseif cmd=="status" then
         local s=ns.Snapshot();local count=0;for _ in pairs(ns.known) do count=count+1 end
-        Say(ns.version.." / "..(ns.specNames[s.spec] or "通用").." / "..ns.modeNames[s.mode].." / 已学技能组 "..count)
+        Say(ns.version.." / "..(ns.specNames[s.spec] or "通用").." / 已学技能组 "..count)
         Say(ns.TargetStatusText())
         Say(Clocks(s))
-        if not s.target then
-            Say(s.targetReason.."，当前射程无法判断")
-            local age=lastValid and s.now-lastValid.at
-            if age and age>=0 and age<=15 then
-                Say(string.format("上次有效目标（%.1f 秒前） ",age)..lastValid.targets)
-                Say(Clocks(lastValid).." / 提示 "..CueText(lastValid))
-                Say(ShotText(lastValid,"arcane"));Say(ShotText(lastValid,"multi"))
-            end
-        end
+        if not s.target then Say(s.targetReason.."，当前射程无法判断") end
         if ns.ManaStatus then Say("团本补蓝 "..ns.ManaStatus()) end
         local mark=ns.MarkCue(s)
-        Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or mark=="unknown" and "未确认" or "无提醒"))
+        Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or "无提醒")
+            ..(s.mark==nil and " / 减益与目标身份均不可读" or s.markEstimated and " / 按施放与读取记录" or " / 按目标减益"))
         if s.target then
-            for _,key in ipairs({"arcane","aimed","sniper","multi"}) do Say(ShotText(s,key)) end
+            for _,key in ipairs(ns.RotationOrder(s)) do Say(ShotText(s,key)) end
         end
         Say("毒蛇补放提醒："..(s.stingQuietReason or "按原有目标条件判断"))
         Say("强化追踪："..(not ns.db.trackingReminder and "提醒已关闭" or not s.target and "没有有效目标"
@@ -1169,14 +1026,16 @@ function ns.Command(message)
             or s.trackingIcon and ("请开启 "..(SpellAPI("GetSpellName",trackingCache.spell) or "对应追踪"))
             or not trackingCache.talented and "天赋未确认" or "当前无需提醒或追踪信息不可读")
             .." / 位于主图标"..(ns.db.trackingSide=="left" and "左侧" or "右侧").."（屏幕边缘可换侧）")
-        local nextAction=ns.Recommend(s,ns.Decide(s),ns.CopyRecommendationState())
-        if s.spec=="mm" then
-            Say(nextAction.comparison and ("单体路径相对分 / "..nextAction.comparison) or "当前按可确认的技能状态推荐")
+        if s.target then
+            local memo={};for k,v in pairs(ns.RotationState()) do memo[k]=v end
+            if memo.pin then local pin={};for k,v in pairs(memo.pin) do pin[k]=v end;memo.pin=pin end
+            memo.usable={};for k,v in pairs(ns.RotationState().usable or {}) do memo.usable[k]=v end
+            local nextAction=ns.Rotate(s,memo)
+            Say("下一技能："..(nextAction.key and ns.SpellName(nextAction.key) or nextAction.text or "无")
+                ..(nextAction.key and (nextAction.grey and " / 灰色" or " / 彩色") or "")
+                ..(nextAction.remaining and string.format(" / 还需 %.1f 秒",nextAction.remaining) or "")
+                ..(nextAction.mask and " / 遮罩 "..nextAction.mask or ""))
         end
-        if s.target then Say("下一技能："..CueText(nextAction)
-            ..(nextAction.waitRemaining and (" / 等待 "..string.format("%.1f",nextAction.waitRemaining).." 秒")
-                or nextAction.wait and " / 等待时间不可计算" or "")
-            .." / "..(nextAction.reason or "等待").." / GCD条件预告采样 "..ns.gcdPreviewSamples) end
         ns.HawkStatus()
         if ns.scanDegraded then Say("技能扫描部分受限：仅使用确认已学技能；可手动选择专精。") end
         Say("蓝量:"..(s.mana and "可读" or "受限").." 回蓝:"..(s.regen and "可读" or "受限")
@@ -1191,10 +1050,8 @@ function ns.Command(message)
         if ns.lastError then Say("最近一次状态/界面更新失败；请 /reload 后再次检查。");end
         return
     else
-        Say("/hcf 打开设置；/hcf spec auto|bm|mm|sv · mode balanced|conserve|burst · targets auto|1|3|6")
-        Say("/hcf weave normal|aggressive · burst on|off · traps on|off · show|hide|lock|reset|status · pos x y")
-        Say("/hcf config 打开设置并独立调整图标大小/间距 · /hcf help 查看命令")
-        Say("/hcf stable on|off 固定推荐 · /hcf targets next 或 /hcf mode next 战斗中切换")
+        Say("/hcf 打开设置；/hcf spec auto|bm|mm|sv · targets auto|1|3|6|next · volley on|off · burst on|off")
+        Say("/hcf show|hide|lock|reset|status|probe · pos x y · /hcf help 查看命令")
         return
     end
     if cmd=="targets" then ns.Snapshot();Say(ns.TargetStatusText()) end
@@ -1226,7 +1083,6 @@ local function Event(_,event,...)
         interface=ns.Clean(interface)
         if not ok or class~="HUNTER" or type(interface)~="number" or interface<16000 or interface>=20000 then return end
         ns.db=ns.Settings(HunterCueForeverDB);HunterCueForeverDB=ns.db
-        ns.SyncStudy()
         ns.ResetHawks(nil)
         if ns.HawkTracker then ns.hawkState=ns.HawkTracker.Restore(HunterCueHawkState,Now(),Num(Call(GetServerTime))) or ns.hawkState end
         ns.hawks=ns.hawkState and ns.hawkState.records or {};ns.ScanSpells();ns.ReadHawkSlots(nil,true)
@@ -1239,7 +1095,7 @@ local function Event(_,event,...)
     if event=="PLAYER_TARGET_CHANGED" or event=="UNIT_SPELLCAST_SUCCEEDED" or event=="UNIT_SPELLCAST_START"
         or event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_INTERRUPTED" then ns.refreshShot=true end
     if event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
-        lastValid=nil;estimatedEnds={};estimatedGCD=nil
+        estimatedEnds={};estimatedGCD=nil
     end
     if trackingTalentEvents[event] or event=="PLAYER_TARGET_CHANGED" or event=="MINIMAP_UPDATE_TRACKING" then
         ns.InvalidateTracking(trackingTalentEvents[event])
@@ -1264,12 +1120,11 @@ local function Event(_,event,...)
     elseif event=="SPELL_UPDATE_COOLDOWN" then ns.CooldownEvent();ns.refreshCooldown=true
     elseif event=="PLAYER_TARGET_CHANGED" then ns.TargetChanged()
     elseif event=="PLAYER_LOGOUT" then
-        ReleaseStudy("已离开角色")
-        if studyOwned then Say("退出时未能确认战斗日志已停止，请下次登录检查。") end
         ns.SaveHawks()
     elseif event=="PLAYER_TOTEM_UPDATE" then local slot=...;ns.ReadHawkSlots(slot,true)
     elseif event=="PLAYER_DEAD" then ns.ResetTracking(true);ns.SaveHawks()
     elseif event=="PLAYER_ENTERING_WORLD" then
+        ns.markSeen={}
         local initial,reloading=...;initial=ns.Clean(initial);reloading=ns.Clean(reloading)
         if initial==true and reloading~=true then ns.ResetHawks(0) end
         ns.ResetTracking();ns.ScanSpells();ns.ReadHawkSlots(nil,true)
@@ -1285,7 +1140,6 @@ end)
 local elapsedTotal,nextShotCheck=0,nil
 events:SetScript("OnUpdate",function(_,elapsed)
     if not ns.db then return end
-    TickStudy(elapsed)
     elapsedTotal=elapsedTotal+elapsed
     if elapsedTotal<(ns.refreshCooldown and .05 or .1) and not ns.refreshShot and (not nextShotCheck or Now()<nextShotCheck) then return end
     elapsedTotal=0;ns.refreshShot=nil;ns.refreshCooldown=nil;nextShotCheck=nil
@@ -1295,14 +1149,13 @@ events:SetScript("OnUpdate",function(_,elapsed)
             ns.layoutRefreshPending=nil;ns.lastLayoutLock=locked;if ns.RefreshOptions then ns.RefreshOptions() end
         end
         if ns.nextScan and Now()>=ns.nextScan and not locked then ns.ScanSpells() end
-        local s=ns.Snapshot(true);local out=ns.Recommend(s,ns.Decide(s))
-        if out.comparison and out.waitRemaining and out.waitRemaining>0 then
-            nextShotCheck=s.now+out.waitRemaining
-        end
+        local s=ns.Snapshot(true);local out=ns.Rotate(s)
+        -- Turn grey into colour on time instead of at the next 0.1 s tick.
+        if out.grey and out.remaining and out.remaining>0 then nextShotCheck=s.now+out.remaining end
         ns.UpdateUI(s,out)
-        pcall(Remember,s,out)
+        if ns.ProbeTick then pcall(ns.ProbeTick,s) end
     end)
-    if not ok then ns.ClearRecommendation();ns.lastError=true;if ns.ShowError then ns.ShowError() end end
+    if not ok then ns.ClearRotation();ns.lastError=true;if ns.ShowError then ns.ShowError() end end
 end)
 SLASH_HUNTERCUEFOREVER1="/hcf"
 SlashCmdList.HUNTERCUEFOREVER=ns.Command

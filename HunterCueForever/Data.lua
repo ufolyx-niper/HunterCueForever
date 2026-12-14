@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "1.15.1"
+ns.version = "2.0.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -24,17 +24,16 @@ ns.burstOrder={"berserking","rapid","wrath"}
 ns.reminderOrder={"berserking","rapid","wrath","mark"}
 ns.burstOption={berserking="burstRacial",rapid="burstRapid",wrath="burstWrath"}
 ns.futureKeys={"hawk","arcane","aimed","sniper","multi","volley"}
-ns.meleeSpell = {raptor=true, mongoose=true, strider=true, immolation=true, explosive=true}
 ns.family = {hawk={"hawk","arcane"}, arcane={"hawk","arcane"},
     aimed={"aimed","multi"}, multi={"aimed","multi"},
     immolation={"immolation","explosive"}, explosive={"immolation","explosive"}}
-ns.defaults = {shotPlanning=true,manaPotion=true,manaRune=true,runeFirst="demon",runeHealth=80,manaSize=36,manaGap=10,spec="auto", mode="balanced", targets=0, cooldowns=true,
-    studyLogging=false,trackingReminder=true,trackingSize=28,trackingSide="right",previewNumbers=true,previewFontSize=22,
-    mmSniper=true,traps=false, weave="normal", enabled=true, locked=false, x=36, y=-80,
+ns.defaults = {aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirst="demon",runeHealth=80,manaSize=36,manaGap=10,spec="auto", targets=0, cooldowns=true,
+    trackingReminder=true,trackingSize=28,trackingSide="right",previewNumbers=true,previewFontSize=22,
+    mmSniper=true, enabled=true, locked=false, x=36, y=-80,
     mainSize=56,burstSize=32,burstSpacing=8,rowGap=12,iconLayoutVersion=1,
     burstX=-24,burstY=-136,burstDirection="right",groupLayoutVersion=0,burstGlow=true,stingGlow=true,
     visibility="target",layoutVersion=2,displayVersion=2,
-    stableRecommendations=true,burstRacial=true,burstRapid=true,burstWrath=true,
+    burstRacial=true,burstRapid=true,burstWrath=true,
     markReminder="priority",markInCombat=true,markLead=5,markGlow=true,cueLabels=true,
     stingEnabled=true,stingIdle=false,stingX=140,stingY=-100,stingSize=44,
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}
@@ -58,7 +57,6 @@ for i,key in ipairs(ns.reminderOrder) do
     end
 end
 ns.specNames = {auto="自动", bm="兽王", mm="射击", sv="生存"}
-ns.modeNames = {balanced="均衡", conserve="省蓝", burst="全力"}
 function ns.Settings(raw)
     local out = {}
     if type(raw) ~= "table" then raw = {} end
@@ -67,10 +65,8 @@ function ns.Settings(raw)
     end
     if out.runeFirst~="dark" then out.runeFirst="demon" end
     if not ns.specNames[out.spec] then out.spec="auto" end
-    if not ns.modeNames[out.mode] then out.mode="balanced" end
     if (raw.targets~=nil and type(raw.targets)~="number")
         or (out.targets~=0 and out.targets~=1 and out.targets~=3 and out.targets~=6) then out.targets=1 end
-    if out.weave~="normal" and out.weave~="aggressive" then out.weave="normal" end
     if out.markReminder~="off" and out.markReminder~="priority" and out.markReminder~="all" then out.markReminder="priority" end
     -- Old priority profiles saved false even when the option had never been touched.
     if raw.markCombatDefaultApplied~=true then
