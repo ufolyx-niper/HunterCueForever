@@ -8,9 +8,10 @@ local labels={aurasSecretFlag="减益整体受保护",auraFirstId="目标首个�
     gcdActive="公共冷却状态",gcdDuration="公共冷却时长",ownZero="奥术射击自身冷却是否结束",
     ownRemaining="奥术射击自身冷却剩余",usable="奥术射击可用性",moving="自身移动速度",
     cdActive="奥术射击冷却标记",oom="奥术射击蓝量是否足够",range="奥术射击射程",playerMoving="自身是否移动",
-    classification="目标分类",healthMax="目标最大生命",level="目标等级",baseCooldown="狙击基础冷却",talent="奥术射击冷却天赋"}
+    classification="目标分类",healthMax="目标最大生命",level="目标等级",baseCooldown="狙击基础冷却",talent="奥术射击冷却天赋",
+    stingBox="钉刺容器宽度",markBox="印记验证容器宽度"}
 local order={"aurasSecretFlag","auraFirstId","targetGUID","gcdActive","gcdDuration","ownZero","ownRemaining","usable","moving",
-    "cdActive","oom","range","playerMoving","classification","healthMax","level","baseCooldown","talent"}
+    "cdActive","oom","range","playerMoving","classification","healthMax","level","baseCooldown","talent","stingBox","markBox"}
 local scenes={world="野外",party="五人副本",raid="团本",boss="团本首领战"}
 local sceneOrder={"world","party","raid","boss"}
 -- "missing": the interface does not exist. "secret": protected value.
@@ -103,6 +104,13 @@ function ns.ProbeTick(s)
     Simple("level","number",UnitLevel,"target")
     if ns.known and ns.known.sniper then Simple("baseCooldown","number",GetSpellBaseCooldown,ns.known.sniper) end
     Count(scene,"talent",ns.clockTalent~=nil and "ok" or "none")
+    if ns.StingProbeState then
+        local ok,_,_,_,_,_,sting,mark=pcall(ns.StingProbeState)
+        if ok then
+            Count(scene,"stingBox",sting=="s" and "secret" or sting=="-" and "missing" or "ok")
+            Count(scene,"markBox",mark=="s" and "secret" or mark=="-" and "missing" or "ok")
+        end
+    end
 end
 function ns.ProbeReport()
     local lines={}
@@ -133,7 +141,7 @@ end
 -- A ring of short text lines in the same saved table. Spell keys, times and
 -- flags only: no unit names, GUIDs or chat. Written after the icon has been
 -- decided and never read back by the addon.
-local TRACE_MAX=3000
+local TRACE_MAX=6000
 local trace={stamped=false,combat=false}
 local function Line(now,kind,...)
     if not ns.db or not ns.db.probe then return end
@@ -159,9 +167,25 @@ function ns.TraceEvent(kind,key,now)
     if not trace.combat then return end
     Line(now,kind,key)
 end
+local function Flag(id)
+    local info,how=Read(C_Spell and C_Spell.GetSpellCooldown,id)
+    if how~="ok" then return "s" end
+    local v,vHow=Field(info,"isActive")
+    if vHow~="ok" then return "s" end
+    return v==true and "1" or v==false and "0" or "?"
+end
+-- Classification and level of the target: classes of values, not identities.
+local function TargetKind()
+    local kind,kindHow=Read(UnitClassification,"target")
+    local level,levelHow=Read(UnitLevel,"target")
+    local guid,guidHow=Read(UnitGUID,"target")
+    return kindHow=="ok" and type(kind)=="string" and kind or "s",
+        levelHow=="ok" and type(level)=="number" and tostring(level) or "s",
+        guidHow=="ok" and type(guid)=="string" and "id" or "noid"
+end
 function ns.TraceTarget(now)
     trace.selection=(trace.selection or 0)+1
-    if trace.combat then Line(now,"target",trace.selection) end
+    if trace.combat then Line(now,"target",trace.selection,TargetKind()) end
 end
 function ns.TraceCast(key,now)
     if not trace.combat then return end
@@ -173,7 +197,13 @@ function ns.TraceIcon(s,out)
     if combat~=trace.combat then
         trace.combat=combat
         Line(now,combat and "combat" or "leave",s.spec or "?")
-        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil
+        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil
+        if combat then
+            -- What the clock is working with in this fight.
+            local function D(key) local d=ns.ClockDuration and ns.ClockDuration(key,key);return d and string.format("%.2f",d) or "?" end
+            Line(now,"config","talent",ns.clockTalent==nil and "unread" or ns.clockTalent,"arcane",D("arcane"),"aimed",D("aimed"),"multi",D("multi"),"sniper",D("sniper"),"volley",D("volley"),"markbox",ns.markProbeBuilt==true and "built" or ns.markProbeBuilt==false and "failed" or "off")
+            Line(now,"target",trace.selection or 0,TargetKind())
+        end
     end
     if not combat then return end
     local casting=s.casting and (s.castKey or "other") or nil
@@ -181,6 +211,16 @@ function ns.TraceIcon(s,out)
     local moving=s.moving==true
     if moving~=trace.moving then trace.moving=moving;Line(now,moving and "move" or "stop") end
     if s.targets~=trace.targets then trace.targets=s.targets;Line(now,"targets",s.targets or "?") end
+    -- The game's "cooling down" flags for the global cooldown and for Arcane
+    -- Shot, as they flip: shows whether the spell flag is also set by the
+    -- global cooldown alone.
+    local flags=Flag(61304)..(ns.known and ns.known.arcane and Flag(ns.known.arcane) or "-")..(ns.known and ns.known.aimed and Flag(ns.known.aimed) or "-")
+    if flags~=trace.flags then trace.flags=flags;Line(now,"flags",flags) end
+    if ns.StingProbeState then
+        local ok,a,b,c,d,e,f,g,h=pcall(ns.StingProbeState)
+        local sting=ok and table.concat({a,b,c,d,e,f,g,h},",") or "error"
+        if sting~=trace.sting then trace.sting=sting;Line(now,"sting",sting) end
+    end
     local shown=(out.key or out.text or "none").."|"..(out.key and (out.grey and "grey" or "colour") or "-")
     if shown~=trace.shown then
         trace.shown=shown
