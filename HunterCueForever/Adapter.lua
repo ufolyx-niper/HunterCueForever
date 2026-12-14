@@ -48,7 +48,7 @@ local function SpellAPI(name,...)
     return Call(C_Spell and C_Spell[name],...)
 end
 ns.known={};ns.cooldownCache={};ns.fences={};ns.pending={};ns.inferred={};ns.attempts={};ns.generation=0
-ns.successAt={};ns.markSeen={}
+ns.successAt={};ns.markSeen={};ns.sentCasts={}
 ns.hawks={};ns.seenSuccess={}
 local function TrimRecords(records,now)
     local count,oldest,oldestAt=0,nil,nil
@@ -270,10 +270,31 @@ local function Availability(key,id,gcd,now)
     else
         if ownRemaining then remaining=ownRemaining end
         if gcdOnly or combined==false then facts.ownClear=true;facts.ownActive=false
+        elseif main and gcd.clock and cd.active~=false then
+            -- Nothing about this spell's own cooldown is readable except,
+            -- perhaps, an "active" flag that is also true during the global
+            -- cooldown. Time it from the player's own casts: a prediction.
+            local left,known=ns.ClockLeft(key,now)
+            if cd.active==nil or ns.ClockFuzzy(now,key) or (known and left>0) then
+                if known then
+                    facts.predicted=true
+                    if left>0 then facts.ownClear=false;facts.ownActive=true;remaining=left
+                    else facts.ownClear=true;facts.ownActive=false;remaining=0 end
+                elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
+            else
+                -- The clock says ready, the game says cooling down, and no
+                -- global cooldown explains it: the prediction is disproved.
+                facts.ownClear=false;facts.ownActive=true;facts.disproved=true
+            end
         elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
     end
+    if main and gcd.clock and not facts.predicted then
+        if facts.ownClear==true then ns.ClockCorrect(key,now,nil)
+        elseif facts.ownActive and remaining and not facts.estimated then ns.ClockCorrect(key,now,remaining) end
+    end
     local estimate=estimatedEnds[key]
-    if (facts.ownClear and not facts.syncing) or (estimate and (estimate.id~=id or estimate.ends<=now)) then
+    if facts.predicted then estimatedEnds[key]=nil
+    elseif (facts.ownClear and not facts.syncing) or (estimate and (estimate.id~=id or estimate.ends<=now)) then
         estimatedEnds[key]=nil
     elseif estimate and facts.ownActive and remaining==nil then
         remaining=estimate.ends-now;facts.estimated=true
@@ -375,6 +396,7 @@ function RecordMark(guid,expires,now)
     if count>32 and oldest then ns.markSeen[oldest]=nil end
 end
 function ns.TargetChanged()
+    if ns.TraceTarget then pcall(ns.TraceTarget,Now()) end
     ns.ResetStingRetry()
     ns.generation=ns.generation+1;ns.inferred={};ns.pending={};ns.attempts={};ns.meleeSince=nil;ns.lastAuto=nil
     if ns.ClearRotation then ns.ClearRotation() end
@@ -383,6 +405,13 @@ function ns.Sent(unit,targetName,guid,id)
     unit=ns.Clean(unit);targetName=ns.Clean(targetName);guid=ns.Clean(guid);id=ns.Clean(id)
     if unit~="player" or type(guid)~="string" or type(id)~="number" then return end
     local key=ns.byID[id]
+    if key and key~="auto" and not ns.burstOption[key] then
+        local at=Now()
+        ns.ClockSent(key,at)
+        ns.sentCasts[guid]={key=key,at=at,generation=ns.generation,name=targetName}
+        local n=0;for k,v in pairs(ns.sentCasts) do n=n+1;if at-v.at>10 or n>16 then ns.sentCasts[k]=nil end end
+        if ns.TraceEvent then pcall(ns.TraceEvent,"sent",key,at) end
+    end
     if key~="mark" and key~="sting" then return end
     local target=TargetIdentity()
     if not target or not targetName then return end
@@ -413,6 +442,7 @@ function ns.Succeeded(unit,guid,id)
     if key~="auto" and ns.TraceCast then pcall(ns.TraceCast,key,now) end
     RecordShotTimer(key,id,now)
     local isBurst=ns.burstOption[key]~=nil
+    if not isBurst and key~="auto" then ns.ClockCast(key,now,ns.family[key]) end
     for _,k in ipairs(ns.family[key] or {key}) do
         ns.cooldownCache[k]=nil;ns.fences[k]=now+(isBurst and 1 or 0.25)
         if not isBurst and key~="auto" then ns.successAt[k]=now end
@@ -426,6 +456,17 @@ function ns.Succeeded(unit,guid,id)
         if ns.hawkState then ns.HawkTracker.Success(ns.hawkState,key,now);ns.hawks=ns.hawkState.records;ns.SaveHawks() end
     elseif key=="auto" then ns.lastAuto=now end
     if type(guid)~="string" then return end
+    if key=="mark" and type(Call(UnitGUID,"target"))~="string" then
+        -- No target identity (instances): remember the Mark for this target
+        -- selection only, and only for a cast that was sent during it.
+        local out=ns.sentCasts[guid]
+        local name=Call(UnitName,"target")
+        if out and out.key=="mark" and out.generation==ns.generation and now-out.at<=10
+            and not (type(out.name)=="string" and type(name)=="string" and out.name~=name) then
+            ns.markSelection={generation=ns.generation,expires=now+MARK_DURATION}
+        end
+    end
+    ns.sentCasts[guid]=nil
     local sent=ns.pending[guid];ns.pending[guid]=nil
     if not sent or sent.key~=key or sent.generation~=ns.generation or now-sent.at>10 then return end
     local target=TargetIdentity()
@@ -455,7 +496,11 @@ local function AuraState(key,now,observe)
         elseif active==false then
             if guid then ns.markSeen[guid]=nil end
         else
-            if not guid then return nil,false end
+            if not guid then
+                local record=ns.markSelection
+                if record and record.generation==ns.generation and record.expires>now then return true,true,false,record.expires-now end
+                return false,true,false
+            end
             local expires=ns.markSeen[guid]
             if expires and expires>now then return true,true,false,expires-now end
             ns.markSeen[guid]=nil
@@ -720,6 +765,47 @@ local function ImprovedTracking()
     return Field(node,"ID")==104996 and Field(Field(node,"activeEntry"),"entryID")==129660
         and rank~=nil and rank>=1 and rank<=5 and rank==math.floor(rank)
 end
+-- Improved Arcane Shot (talent spell 19454): 0.3 s off Arcane Shot per rank.
+-- Read out of combat by walking the active talent tree; nil when unreadable.
+local ARCANE_TALENT=19454
+local function ArcaneCut()
+    local config=TalentConfig();if not config then return nil end
+    local traits=C_Traits;if not traits then return nil end
+    local info=Call(traits.GetConfigInfo,config)
+    local trees=Field(info,"treeIDs");if type(trees)~="table" then return nil end
+    local seen=0
+    for _,tree in ipairs(trees) do
+        local nodes=Call(traits.GetTreeNodes,tree)
+        if type(nodes)=="table" then
+            for _,node in ipairs(nodes) do
+                seen=seen+1;if seen>400 then return nil end
+                local data=Call(traits.GetNodeInfo,config,node)
+                local entry=Field(Field(data,"activeEntry"),"entryID")
+                local rank=Num(Field(data,"activeRank"))
+                if entry and rank and rank>0 then
+                    local definition=Field(Call(traits.GetEntryInfo,config,entry),"definitionID")
+                    local spell=definition and Field(Call(traits.GetDefinitionInfo,definition),"spellID")
+                    if spell==ARCANE_TALENT then return math.min(1.5,rank*0.3) end
+                end
+            end
+        end
+    end
+    return seen>0 and 0 or nil
+end
+local clockConfigAt
+-- Out of combat only: talent and base cooldowns for the player's own clock.
+local function RefreshClockConfig(now,combat)
+    if combat or (clockConfigAt and now-clockConfigAt<5) then return end
+    clockConfigAt=now
+    local cut=ArcaneCut()
+    ns.clockTalent=cut
+    if cut~=nil then ns.ClockConfig(cut>0 and cut or nil) end
+    for _,key in ipairs({"sniper","volley"}) do
+        local id=ns.known[key]
+        local base=id and Num((Pair(GetSpellBaseCooldown,id)))
+        if base and base>=1000 and base<=600000 then ns.ClockBase(key,base/1000) end
+    end
+end
 local creatureBySpell={}
 for kind,spell in ipairs(trackingSpells) do creatureBySpell[spell]=kind end
 
@@ -811,6 +897,7 @@ function ns.Snapshot(observeSting)
         end
     end
     s.inCombat=ns.enteringCombat==true or Call(InCombatLockdown)==true
+    RefreshClockConfig(now,s.inCombat)
     local dead=Call(UnitIsDeadOrGhost,"player")
     local feigning=Call(UnitIsFeignDeath,"player")
     s.playerAlive=dead==false and feigning~=true
@@ -857,6 +944,12 @@ function ns.Snapshot(observeSting)
     if gcd.active==true and not gcd.remaining and estimatedGCD and estimatedGCD>now then
         gcd.remaining=estimatedGCD-now;gcd.estimated=true
     end
+    if gcd.active==nil and gcd.enabled~=false then
+        -- The shared cooldown is not readable on this client: time it ourselves.
+        local left,started=ns.ClockGCD(now)
+        gcd.clock=true;gcd.active=left>0;gcd.remaining=left>0 and left or nil;gcd.start=started
+    end
+    s.gcdClock=gcd.clock
     s.gcdEstimated=gcd.estimated
     s.gcd=gcd.active==true;s.gcdKnown=gcd.active~=nil;s.gcdStart=gcd.start;s.gcdRemaining=gcd.remaining;s.gcdDuration=gcdObject
     for key,id in pairs(ns.known) do
@@ -873,7 +966,7 @@ function ns.Snapshot(observeSting)
             facts.instant=facts.castMS==0
         end
         -- Base cooldown ignores talented reductions. Do not sort MM by it.
-        if s.spec=="mm" and facts.estimated then remaining=nil;facts.estimated=nil end
+        if s.spec=="mm" and facts.estimated and not gcd.clock then remaining=nil;facts.estimated=nil end
         s.spells[key]={id=id,ready=ready,remaining=remaining,oom=oom,range=range,usable=usable,burstReady=burstReady,burstReason=burstReason,
             queued=Call(IsCurrentSpell,id),cost=Cost(id),succeededAt=ns.successAt[key]}
         for k,v in pairs(facts or {}) do s.spells[key][k]=v end
@@ -1096,8 +1189,18 @@ local function Event(_,event,...)
     if event=="PLAYER_TARGET_CHANGED" or event=="UNIT_SPELLCAST_SUCCEEDED" or event=="UNIT_SPELLCAST_START"
         or event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_INTERRUPTED" then ns.refreshShot=true end
     if event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
-        estimatedEnds={};estimatedGCD=nil
+        estimatedEnds={};estimatedGCD=nil;ns.ClockReset()
     end
+    if event=="UNIT_SPELLCAST_START" or event=="UNIT_SPELLCAST_INTERRUPTED" then
+        local _,_,id=...
+        id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
+        local at=Now()
+        if event=="UNIT_SPELLCAST_START" then
+            if key and key~="auto" and not ns.burstOption[key] then ns.ClockStart(key,at) end
+        else ns.ClockInterrupt(key,at) end
+        if ns.TraceEvent then pcall(ns.TraceEvent,event=="UNIT_SPELLCAST_START" and "start" or "fail",key or "other",at) end
+    end
+    if trackingTalentEvents[event] then clockConfigAt=nil end
     if trackingTalentEvents[event] or event=="PLAYER_TARGET_CHANGED" or event=="MINIMAP_UPDATE_TRACKING" then
         ns.InvalidateTracking(trackingTalentEvents[event])
     end

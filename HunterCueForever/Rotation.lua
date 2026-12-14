@@ -10,7 +10,7 @@
 -- Nothing but the shots themselves feeds this file: no mana budget, no burst,
 -- Mark, Sting or consumable state.
 local _,ns=...
-local TOL,SYNC,IDLE,GREY_STICK,EPS=0.1,0.5,3,0.3,0.000001
+local TOL,SYNC,GREY_STICK,EPS=0.1,0.5,0.3,0.000001
 local state
 function ns.ClearRotation() state={usable={}} end
 ns.ClearRotation()
@@ -67,7 +67,7 @@ local function Facts(s,k,m)
     local left,estimated
     if p.ownClear==true then left=0
     elseif type(p.remaining)=="number" and p.remaining>=0 then left=p.remaining;estimated=p.estimated==true or nil end
-    return {left=left,estimated=estimated,stand=ns.castTime[k]==true and p.instant~=true}
+    return {left=left,estimated=estimated}
 end
 local function Family(set,k)
     set[k]=true
@@ -100,10 +100,6 @@ function ns.Rotate(s,memo)
     local now=s.now or 0
     local T,mask,maskStart,maskDuration=Horizon(s)
     if not T then m.pin=nil;m.grey=nil;m.last=nil;return Hidden("施法中") end
-    -- Brief steps and jumps are not "moving".
-    -- Unreadable movement counts as standing: hiding every cast-time shot on a guess would be worse.
-    if s.moving==true then m.movingSince=m.movingSince or now else m.movingSince=nil end
-    local moving=m.movingSince~=nil and now-m.movingSince>=0.25
     -- Settings and target changes drop the pin. So does any player action,
     -- except finishing the very cast the pin was announced for: what was
     -- shown during the cast stays when it lands.
@@ -143,10 +139,9 @@ function ns.Rotate(s,memo)
     end
     local held=m.pin and m.pin.key
     if held and facts[held]==nil then facts[held]=Facts(s,held,m) or false end
-    local function Colour(k,ignoreMovement,pinned)
+    local function Colour(k,pinned)
         local f=facts[k]
         if not f or casting[k] or synced[k] or f.estimated or not f.left then return false end
-        if f.stand and moving and not ignoreMovement then return false end
         -- A pinned spell keeps the tolerance through the last instant of the wait.
         return f.left<=EPS or ((T>0 or pinned) and f.left<=T+TOL)
     end
@@ -164,29 +159,32 @@ function ns.Rotate(s,memo)
         if mask=="gcd" and not maskDuration and not s.gcdDuration then out.mask="spell";out.needMask=true end
         return out
     end
-    local function Pick(ignoreMovement)
+    local function Pick()
+        -- While the player cannot act (global cooldown or a cast), what is
+        -- shown does not change. Once free to act, the shown spell gives way
+        -- only to one earlier in the priority list.
         local pin=m.pin
-        if pin and not ignoreMovement and Colour(pin.key,false,true) then
-            if T<=0 then
-                pin.idleSince=pin.idleSince or now
-                if now-pin.idleSince<IDLE then return Output(pin.key) end
-            else pin.idleSince=nil;return Output(pin.key) end
+        local held=pin and Colour(pin.key,true)
+        if held and T>0 then return Output(pin.key) end
+        local first
+        for _,k in ipairs(order) do
+            if (held and k==pin.key) or Colour(k) then first=k;break end
+        end
+        if held then
+            local listed=false
+            for _,k in ipairs(order) do if k==pin.key then listed=true end end
+            if not first or not listed or first==pin.key then return Output(pin.key) end
+        end
+        if first then
+            m.pin={key=first,castKey=s.casting and s.castKey or nil,serial=s.actionSerial or 0};m.grey=nil
+            return Output(first)
         end
         m.pin=nil
-        for _,k in ipairs(order) do
-            if Colour(k,ignoreMovement) then
-                -- Moving with no instant at all: the shot to cast after stopping.
-                -- It cannot be pressed now, so it is grey and is not held.
-                if ignoreMovement then m.grey=nil;return {key=k,grey=true,stand=true} end
-                m.pin={key=k,castKey=s.casting and s.castKey or nil,serial=s.actionSerial or 0};m.grey=nil
-                return Output(k)
-            end
-        end
         -- Nothing is ready by then: the soonest one, grey.
         local best,bestLeft,unknown
         for _,k in ipairs(order) do
             local f=facts[k]
-            if f and not casting[k] and not (f.stand and moving and not ignoreMovement) then
+            if f and not casting[k] then
                 if f.left and f.left>EPS then
                     if not bestLeft or f.left<bestLeft-0.000001 then best=k;bestLeft=f.left end
                 elseif not f.left and not unknown then unknown=k end
@@ -194,16 +192,15 @@ function ns.Rotate(s,memo)
         end
         if best then
             local old=m.grey and facts[m.grey]
-            if old and m.grey~=best and not casting[m.grey] and old.left and old.left>EPS
-                and not (old.stand and moving and not ignoreMovement) and old.left<=bestLeft+GREY_STICK then
+            if old and m.grey~=best and not casting[m.grey] and old.left and old.left>EPS and old.left<=bestLeft+GREY_STICK then
                 best=m.grey;bestLeft=old.left
             end
             m.grey=best
-            return {key=best,grey=true,remaining=bestLeft,estimated=facts[best].estimated}
+            return {key=best,grey=true,remaining=bestLeft}
         end
         if unknown then m.grey=unknown;return {key=unknown,grey=true} end
     end
-    local out=Pick(false) or (moving and Pick(true)) or nil
+    local out=Pick()
     if out then m.last=out;return out end
     m.grey=nil
     -- Right after a cast the cooldown read may lag and nothing can be judged.

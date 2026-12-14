@@ -6,8 +6,11 @@ local _,ns=...
 local nextAt=0
 local labels={aurasSecretFlag="减益整体受保护",auraFirstId="目标首个减益编号",targetGUID="目标标识",
     gcdActive="公共冷却状态",gcdDuration="公共冷却时长",ownZero="奥术射击自身冷却是否结束",
-    ownRemaining="奥术射击自身冷却剩余",usable="奥术射击可用性",moving="自身移动速度"}
-local order={"aurasSecretFlag","auraFirstId","targetGUID","gcdActive","gcdDuration","ownZero","ownRemaining","usable","moving"}
+    ownRemaining="奥术射击自身冷却剩余",usable="奥术射击可用性",moving="自身移动速度",
+    cdActive="奥术射击冷却标记",oom="奥术射击蓝量是否足够",range="奥术射击射程",playerMoving="自身是否移动",
+    classification="目标分类",healthMax="目标最大生命",level="目标等级",baseCooldown="狙击基础冷却",talent="奥术射击冷却天赋"}
+local order={"aurasSecretFlag","auraFirstId","targetGUID","gcdActive","gcdDuration","ownZero","ownRemaining","usable","moving",
+    "cdActive","oom","range","playerMoving","classification","healthMax","level","baseCooldown","talent"}
 local scenes={world="野外",party="五人副本",raid="团本",boss="团本首领战"}
 local sceneOrder={"world","party","raid","boss"}
 -- "missing": the interface does not exist. "secret": protected value.
@@ -82,7 +85,24 @@ function ns.ProbeTick(s)
         end
         local usable,usableHow=Read(C_Spell and C_Spell.IsSpellUsable,id)
         Count(scene,"usable",usableHow=="ok" and (type(usable)=="boolean" and "ok" or "none") or usableHow)
+        local okPair,_,noMana=pcall(C_Spell.IsSpellUsable,id)
+        Count(scene,"oom",not okPair and "secret" or (issecretvalue and issecretvalue(noMana)) and "secret" or type(noMana)=="boolean" and "ok" or "none")
+        local cd,cdHow=Read(C_Spell and C_Spell.GetSpellCooldown,id)
+        local flag,flagHow=Field(cd,"isActive")
+        Count(scene,"cdActive",cdHow~="ok" and cdHow or flagHow=="ok" and (type(flag)=="boolean" and "ok" or "none") or flagHow)
+        local range,rangeHow=Read(C_Spell and C_Spell.IsSpellInRange,id,"target")
+        Count(scene,"range",rangeHow=="ok" and (type(range)=="boolean" and "ok" or "none") or rangeHow)
     end
+    local function Simple(name,kind,fn,...)
+        local v,vHow=Read(fn,...)
+        Count(scene,name,vHow=="ok" and (type(v)==kind and "ok" or "none") or vHow)
+    end
+    Simple("playerMoving","boolean",IsPlayerMoving)
+    Simple("classification","string",UnitClassification,"target")
+    Simple("healthMax","number",UnitHealthMax,"target")
+    Simple("level","number",UnitLevel,"target")
+    if ns.known and ns.known.sniper then Simple("baseCooldown","number",GetSpellBaseCooldown,ns.known.sniper) end
+    Count(scene,"talent",ns.clockTalent~=nil and "ok" or "none")
 end
 function ns.ProbeReport()
     local lines={}
@@ -134,6 +154,15 @@ local function Line(now,kind,...)
     for i=1,select("#",...) do parts[#parts+1]=tostring((select(i,...))) end
     Put(table.concat(parts,"|"))
 end
+-- Requests, cast-bar starts and failures, with the same gating as casts.
+function ns.TraceEvent(kind,key,now)
+    if not trace.combat then return end
+    Line(now,kind,key)
+end
+function ns.TraceTarget(now)
+    trace.selection=(trace.selection or 0)+1
+    if trace.combat then Line(now,"target",trace.selection) end
+end
 function ns.TraceCast(key,now)
     if not trace.combat then return end
     Line(now,"cast",key)
@@ -155,7 +184,10 @@ function ns.TraceIcon(s,out)
     local shown=(out.key or out.text or "none").."|"..(out.key and (out.grey and "grey" or "colour") or "-")
     if shown~=trace.shown then
         trace.shown=shown
+        local p=out.key and s.spells and s.spells[out.key]
         Line(now,"icon",shown,out.mask or "-",type(out.remaining)=="number" and string.format("%.1f",out.remaining) or "-",
-            s.gcd==true and "gcd" or s.gcd==false and "free" or "?",s.target and "target" or "notarget")
+            s.gcd==true and "gcd" or s.gcd==false and "free" or "?",s.target and "target" or "notarget",
+            p and (p.predicted and "clock" or p.ownClear~=nil and "read" or "unknown") or "-",
+            s.mark==true and "mark" or s.mark==false and "nomark" or "mark?")
     end
 end
