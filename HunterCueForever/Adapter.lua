@@ -293,7 +293,9 @@ local function Availability(key,id,gcd,now)
         elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
     end
     if main and gcd.clock and not facts.predicted and not facts.syncing then
-        if facts.ownClear==true then ns.ClockCorrect(key,now,nil)
+        -- "Finished" corrects the clock only on direct evidence: the spell's own
+        -- flag or its own duration. A classification inferred from other reads does not.
+        if facts.ownClear==true then if cd.active==false or zero==true then ns.ClockCorrect(key,now,nil) end
         elseif facts.ownActive and remaining and not facts.estimated then ns.ClockCorrect(key,now,remaining) end
     end
     local estimate=estimatedEnds[key]

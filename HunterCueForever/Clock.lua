@@ -42,13 +42,21 @@ end
 -- has outlasted a global cooldown, which means the prediction itself is wrong.
 function ns.ClockContradict(key,now)
     c.contra=c.contra or {}
-    if not c.contra[key] then
-        c.contra[key]=now
-        if c.gcdEnd<=now then c.gcdStart=now;c.gcdEnd=now+GCD end
+    if not c.contra[key] then c.contra[key]=now end
+    -- A global cooldown flags every spell at once. One spell alone is more
+    -- likely a wrong prediction: no sweep is started for it.
+    if c.gcdEnd<=now and not c.contraGCD then
+        local together=0
+        for _,at in pairs(c.contra) do if now-at<0.3 then together=together+1 end end
+        if together>=2 then c.gcdStart=c.contra[key];c.gcdEnd=c.contra[key]+GCD;c.contraGCD=true end
     end
     return now<c.contra[key]+GCD+0.3
 end
-function ns.ClockAgree(key) if c.contra then c.contra[key]=nil end end
+function ns.ClockAgree(key)
+    if not c.contra then return end
+    c.contra[key]=nil
+    if not next(c.contra) then c.contraGCD=nil end
+end
 function ns.ClockGCD(now)
     local left=c.gcdEnd-now
     if left>0 then return left,c.gcdStart end
@@ -123,9 +131,14 @@ function ns.ClockStart(key,now)
     c.starts[key]=now
     if now+GCD>c.gcdEnd then c.gcdEnd=now+GCD;c.gcdStart=now end
 end
+-- Only the cast bar that started the running global cooldown refunds it.
+-- Field 2026-12-14: an interrupted Auto Shot (it fires on every step taken)
+-- was cancelling the global cooldown of whatever had just been cast.
 function ns.ClockInterrupt(key,now)
-    if key then c.starts[key]=nil end
-    if c.gcdEnd>now then c.gcdEnd=now end
+    local started=key and c.starts[key]
+    if not started then return end
+    c.starts[key]=nil
+    if started==c.gcdStart and c.gcdEnd>now then c.gcdEnd=now end
     c.fuzzyUntil=math.max(c.fuzzyUntil,now+0.3)
 end
 function ns.ClockCast(key,now,members)
@@ -138,7 +151,8 @@ function ns.ClockCast(key,now,members)
     local previous,configured=c.last[key],Configured(key,key)
     if previous and configured then
         local gap=now-previous
-        if gap<(c.learned[key] or configured) and gap>=configured-2 then c.learned[key]=gap end
+        -- Field 2026-12-14: learning a shorter cooldown from observed gaps taught 3.06 s
+        -- for a 4.5 s spell. Durations come from talents and base values only.
     end
     c.last[key]=now;c.set=c.set or {}
     for _,member in ipairs(members or {key}) do
@@ -171,7 +185,8 @@ function ns.ClockCorrect(key,now,left)
     if not left and set and now-set<0.5 then return end
     if not left and previous and configured and (c.ends[key] or 0)>now then
         local gap=now-previous
-        if gap<(c.learned[key] or configured) and gap>=configured-2 then c.learned[key]=gap end
+        -- Field 2026-12-14: learning a shorter cooldown from observed gaps taught 3.06 s
+        -- for a 4.5 s spell. Durations come from talents and base values only.
     end
     c.ends[key]=left and left>0 and now+left or nil
 end
