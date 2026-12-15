@@ -15,6 +15,7 @@ Adapter.lua
 Glow.lua
 UI.lua
 Sting.lua
+Trueshot.lua
 Skin.lua
 Options.lua
 Mana.lua

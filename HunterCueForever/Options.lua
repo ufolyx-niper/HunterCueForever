@@ -19,7 +19,7 @@ local labels={
     burstDirection={right="向右展开",left="向左展开"},
 }
 ns.optionEnums=enums
-local layoutFields={manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
+local layoutFields={trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
 local internalKeys={layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
 
@@ -394,6 +394,10 @@ local function buildReminders(pg)
 
     cd=pg.section("强化追踪")
     addToggle(cd,"trackingReminder","提示当前目标所需的追踪")
+
+    cd=pg.section("强击光环")
+    addToggle(cd,"trueshotReminder","战斗中缺少强击光环时提醒")
+    addNote(cd,"已学习强击光环时生效。图标位置可在解锁后拖动。")
 end
 
 local function buildLook(pg)
@@ -425,6 +429,7 @@ local function buildLook(pg)
     addSlider(cd,"burstSpacing","爆发栏间距",0,40,"%d px",true)
     addDropdown(cd,"burstDirection","爆发栏展开方向",true)
     addSlider(cd,"stingSize","钉刺图标大小",16,128,"%d px",true)
+    addSlider(cd,"trueshotSize","强击光环图标大小",16,128,"%d px",true)
     addSlider(cd,"manaSize","补蓝图标大小",24,72,"%d px",true)
     addSlider(cd,"manaGap","补蓝图标与主图标间距",0,80,"%d px",true)
     addSlider(cd,"trackingSize","追踪图标大小",16,64,"%d px",true)

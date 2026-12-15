@@ -84,6 +84,7 @@ local function Render()
     if not root then return end
     if ns.RefreshEditControls then ns.RefreshEditControls() end
     if ns.UpdateStingPreview then ns.UpdateStingPreview() end
+    if ns.UpdateTrueshotPreview then ns.UpdateTrueshotPreview() end
     local preview=ns.preview==true
     if ns.RefreshMana then ns.RefreshMana() end
     local visible=ns.ShouldShow(ns.db,lastState,preview) and (not renderFault or preview)
@@ -188,6 +189,7 @@ function ns.ApplyUI()
         end
     end
     if ns.ApplySting then ns.ApplySting() end
+    if ns.ApplyTrueshot then ns.ApplyTrueshot() end
     Render()
 end
 local function AbortDrag()
@@ -197,12 +199,14 @@ end
 function ns.EndPreview()
     ns.preview=false;AbortDrag()
     if ns.StopStingDrag then ns.StopStingDrag(false) end
+    if ns.StopTrueshotDrag then ns.StopTrueshotDrag(false) end
     Render()
 end
 function ns.FinishPreview()
     if ns.dragging then root:GetScript("OnDragStop")(root) end
     if ns.groupDragging then group:GetScript("OnDragStop")(group) end
     if ns.StopStingDrag then ns.StopStingDrag(true) end
+    if ns.StopTrueshotDrag then ns.StopTrueshotDrag(true) end
     ns.EndPreview()
     if ns.RefreshOptions then ns.RefreshOptions() end
 end

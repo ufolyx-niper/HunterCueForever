@@ -1195,6 +1195,7 @@ local function Event(_,event,...)
         ns.hawks=ns.hawkState and ns.hawkState.records or {};ns.ScanSpells();ns.ReadHawkSlots(nil,true)
         if ns.CreateUI then ns.CreateUI() end
         if ns.InitSting then ns.InitSting() end
+        if ns.InitTrueshot then pcall(ns.InitTrueshot) end
         if ns.InitOptions then ns.InitOptions() end
         return
     end

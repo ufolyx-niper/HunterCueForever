@@ -221,6 +221,11 @@ function ns.TraceIcon(s,out)
         local sting=ok and table.concat({a,b,c,d,e,f,g,h},",") or "error"
         if sting~=trace.sting then trace.sting=sting;Line(now,"sting",sting) end
     end
+    if ns.TrueshotProbeState then
+        local ok,a,b,c=pcall(ns.TrueshotProbeState)
+        local aura=ok and table.concat({a,b,c},",") or "error"
+        if aura~=trace.aura then trace.aura=aura;Line(now,"trueshot",aura) end
+    end
     local shown=(out.key or out.text or "none").."|"..(out.key and (out.grey and "grey" or "colour") or "-")
     if shown~=trace.shown then
         trace.shown=shown
