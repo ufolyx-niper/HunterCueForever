@@ -255,6 +255,7 @@ local function Availability(key,id,gcd,now)
         elseif clear==true and combined==nil then combined=false end
     end
     local facts={combinedActive=combined,sampledAt=now,observedCD=cd.active and not gcdOnly and cd.rate==1 and cd.duration or nil,ownDuration=object,syncing=ns.fences[key]~=nil and now<ns.fences[key]}
+    if cd.active==false then ns.ClockAgree(key) end
     -- One precedence for every combination: a positive spell-only remainder
     -- means the spell is cooling down, whatever the other reads say.
     if ownRemaining and ownRemaining>0 then
@@ -281,9 +282,12 @@ local function Availability(key,id,gcd,now)
                     if left>0 then facts.ownClear=false;facts.ownActive=true;remaining=left
                     else facts.ownClear=true;facts.ownActive=false;remaining=0 end
                 elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
+            elseif ns.ClockContradict(key,now) then
+                -- Ready by the clock, cooling down by the game, no global
+                -- cooldown known: an untimed spell started one just now.
+                facts.predicted=true;facts.ownClear=true;facts.ownActive=false;remaining=0
             else
-                -- The clock says ready, the game says cooling down, and no
-                -- global cooldown explains it: the prediction is disproved.
+                -- The flag outlasted a global cooldown: the prediction is disproved.
                 facts.ownClear=false;facts.ownActive=true;facts.disproved=true
             end
         elseif cd.active==true then facts.ownClear=false;facts.ownActive=true end
@@ -440,7 +444,8 @@ end
 function ns.Succeeded(unit,guid,id)
     unit=ns.Clean(unit);guid=ns.Clean(guid);id=ns.Clean(id)
     if unit~="player" or type(id)~="number" then return end
-    local key=ns.byID[id];if not key then return end
+    local key=ns.byID[id]
+    if not key then if ns.TraceEvent then pcall(ns.TraceEvent,"other",id,Now()) end;return end
     local now=Now()
     if key~="auto" and type(guid)=="string" then
         if ns.seenSuccess[guid] and now-ns.seenSuccess[guid]<=10 then return end

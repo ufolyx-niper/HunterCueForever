@@ -35,6 +35,20 @@ function ns.ClockDuration(key,member)
     if d and key==member and c.learned[key] then return c.learned[key] end
     return d
 end
+-- The game reports "cooling down" for a spell the clock holds ready, with no
+-- global cooldown known. The usual cause is a spell this addon does not time
+-- (Trueshot Aura, an aspect, a trap): take it as a global cooldown starting
+-- now. Returns true while that explanation still holds; false once the flag
+-- has outlasted a global cooldown, which means the prediction itself is wrong.
+function ns.ClockContradict(key,now)
+    c.contra=c.contra or {}
+    if not c.contra[key] then
+        c.contra[key]=now
+        if c.gcdEnd<=now then c.gcdStart=now;c.gcdEnd=now+GCD end
+    end
+    return now<c.contra[key]+GCD+0.3
+end
+function ns.ClockAgree(key) if c.contra then c.contra[key]=nil end end
 function ns.ClockGCD(now)
     local left=c.gcdEnd-now
     if left>0 then return left,c.gcdStart end
