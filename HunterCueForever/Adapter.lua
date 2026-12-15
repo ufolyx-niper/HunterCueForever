@@ -75,7 +75,7 @@ end
 function ns.ResetTracking(full)
     ns.ResetStingRetry()
     ns.successAt={}
-    if full then ns.markSeen={} end
+    if full then ns.markSeen={};ns.markHeld=nil end
     ns.cooldownCache={};ns.fences={};ns.pending={};ns.inferred={};ns.attempts={}
     if full then ns.ResetHawks(0);ns.seenSuccess={} end
     ns.lastAuto=nil;ns.meleeSince=nil;ns.lastError=nil;ns.generation=ns.generation+1
@@ -475,6 +475,15 @@ function ns.Succeeded(unit,guid,id)
         if ns.hawkState then ns.HawkTracker.Success(ns.hawkState,key,now);ns.hawks=ns.hawkState.records;ns.SaveHawks() end
     elseif key=="auto" then ns.lastAuto=now end
     if type(guid)~="string" then return end
+    if key=="mark" then
+        -- Where this player's own Mark went: the target selection it was sent
+        -- in, and the target's identity where that is readable.
+        local out,sent=ns.sentCasts[guid],ns.pending[guid]
+        -- Sent at a differently named unit (focus, mouseover): held, but not by this target.
+        local away=out and out.elsewhere
+        ns.markHeld={expires=now+MARK_DURATION,generation=away and -1 or (out and out.generation or ns.generation),
+            guid=not away and sent and sent.key=="mark" and sent.target or nil}
+    end
     if key=="mark" and type(Call(UnitGUID,"target"))~="string" then
         -- No target identity (instances): remember the Mark for this target
         -- selection only, and only for a cast that was sent during it.
@@ -514,6 +523,9 @@ local function AuraState(key,now,observe)
             if guid and remaining then RecordMark(guid,now+remaining,now) end
         elseif active==false then
             if guid then ns.markSeen[guid]=nil end
+            -- Readably gone from the target it was cast on: nothing is held any more.
+            local held=ns.markHeld
+            if held and ((guid and held.guid==guid) or (not held.guid and held.generation==ns.generation)) then ns.markHeld=nil end
         else
             if not guid then
                 local record=ns.markSelection
@@ -1006,6 +1018,14 @@ function ns.Snapshot(observeSting)
     s.sinceAuto=ns.lastAuto and now-ns.lastAuto
     s.markLead=db.markLead
     s.mark,s.markEstimated,s.markBackoff,s.markRemaining=AuraState("mark",now)
+    local held=ns.markHeld
+    if held and held.expires<=now then ns.markHeld=nil;held=nil end
+    s.markElsewhere=false
+    if held and db.markOnce and s.mark~=true then
+        local guid=Call(UnitGUID,"target")
+        if type(guid)=="string" and held.guid then s.markElsewhere=guid~=held.guid
+        else s.markElsewhere=held.generation~=ns.generation end
+    end
     local stingActive,stingEstimated,unused,stingRemaining=AuraState("sting",now,observeSting)
     s.sting,s.stingEstimated,s.stingRemaining=stingActive,stingEstimated,stingRemaining
     s.markPending=ns.attempts.mark~=nil and now-ns.attempts.mark.at<2
@@ -1248,6 +1268,8 @@ local function Event(_,event,...)
         if ns.targetEstimate and ns.TargetEstimator then ns.TargetEstimator.CancelUpgrade(ns.targetEstimate) end
     elseif event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_REGEN_DISABLED" then ns.ResetTargets() end
     if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" then ns.enteringCombat=nil end
+    -- The fight is over: the next pull gets its own Mark reminder.
+    if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_DEAD" then ns.markHeld=nil end
     if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_REGEN_DISABLED" then ns.layoutRefreshPending=true end
     if event=="PLAYER_REGEN_DISABLED" then
         ns.enteringCombat=true -- Lockdown can still be false inside this event callback.

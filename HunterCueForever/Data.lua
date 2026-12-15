@@ -34,7 +34,7 @@ ns.defaults = {aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirs
     burstX=-24,burstY=-136,burstDirection="right",groupLayoutVersion=0,burstGlow=true,stingGlow=true,
     visibility="target",layoutVersion=2,displayVersion=2,
     burstRacial=true,burstRapid=true,burstWrath=true,
-    markReminder="priority",markInCombat=true,markLead=5,markGlow=true,cueLabels=true,
+    markReminder="priority",markInCombat=true,markOnce=true,markLead=5,markGlow=true,cueLabels=true,
     stingEnabled=true,stingIdle=false,stingX=140,stingY=-100,stingSize=44,
     trueshotReminder=true,trueshotX=210,trueshotY=-100,trueshotSize=44,
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}

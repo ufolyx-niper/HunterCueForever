@@ -369,6 +369,7 @@ local function buildReminders(pg)
     local markOn=function() return ns.db.markReminder~="off" end
     addDropdown(cd,"markReminder","提醒范围")
     addToggle(cd,"markInCombat","战斗中提醒",false,markOn)
+    addToggle(cd,"markOnce","已上印记后，本场战斗切换目标不再提醒",false,markOn)
     addToggle(cd,"markGlow","缺失且可施放时发光",false,markOn)
     addSlider(cd,"markLead","提前提醒秒数，0 为关闭",0,15,"%d 秒",false,markOn)
     addNote(cd,"战斗中若读不到目标减益，按您本人的施放记录判断，无法得知其他猎人的印记。")

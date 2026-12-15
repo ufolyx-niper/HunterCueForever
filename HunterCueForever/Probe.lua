@@ -239,6 +239,6 @@ function ns.TraceIcon(s,out)
         Line(now,"icon",shown,out.mask or "-",type(out.remaining)=="number" and string.format("%.1f",out.remaining) or "-",
             s.gcd==true and "gcd" or s.gcd==false and "free" or "?",s.target and "target" or "notarget",
             p and (p.predicted and "clock" or p.ownClear~=nil and "read" or "unknown") or "-",
-            s.mark==true and "mark" or s.mark==false and "nomark" or "mark?")
+            s.markElsewhere and "held" or s.mark==true and "mark" or s.mark==false and "nomark" or "mark?")
     end
 end

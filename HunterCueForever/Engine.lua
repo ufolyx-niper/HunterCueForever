@@ -26,6 +26,9 @@ function ns.MarkCue(s)
         local c=s.classification
         if c~="elite" and c~="rareelite" and c~="worldboss" and not s.bossTarget then return end
     elseif s.markReminder~="all" then return end
+    -- This player's Mark is on another target and still running: one Mark per
+    -- fight is enough unless the player asks otherwise (owner, 2026-12-15).
+    if s.markElsewhere then return end
     -- nil: neither the debuff nor the target identity is readable. Say nothing.
     if s.mark==nil then return end
     if s.mark then
