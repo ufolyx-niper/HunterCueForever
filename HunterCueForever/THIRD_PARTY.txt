@@ -40,6 +40,8 @@ qualified refresh highlights, pad their native mask and avoid opening animation 
 HawkTimer 2.5.0 by Efron was inspected as a behavioral reference (slot events,
 arrival timing and cast-time fallback). No HawkTimer source/assets are copied
 or redistributed and HawkTimer is not a runtime dependency.
+2.0.0: HawkTimer 2.8.0 was inspected the same way for inferring arrivals and
+departures from slot changes. The code in Hawks.lua and HawkBars.lua is original.
 Rotation reference only, no simulation source redistributed:
 https://github.com/wowsims/forever/blob/5bb3c7237b5ddb832b63d5a63fc9817455062b92/ui/specs/hunter/dps/apls/turret.apl.siml
 https://github.com/wowsims/forever/blob/master/ui/specs/hunter/dps/apls/turret_hawk.apl.siml

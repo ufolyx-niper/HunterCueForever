@@ -5,15 +5,17 @@ local H={};ns.HawkTracker=H
 local function Number(n) return type(n)=="number" and n==n and math.abs(n)<1e12 end
 local function Phase(n) return n==nil or n==0 or n==1 or n==2 end
 function H.New(now,phase)
-    return {records={},retired={},phase=phase,reason="initial",born=now,quietAt=now,
+    return {records={},retired={},left={},phase=phase,reason="initial",born=now,quietAt=now,
         graceUntil=now+2,maxDuration=18,supported=false,revision=0}
 end
 local function Changed(t,reason) t.revision=t.revision+1;t.reason=reason end
 local function Repair(t)
     if t.phase~=nil then t.phase=math.min(t.phase,#t.records) end
 end
-local function Remove(t,index,now,replacement)
+local function Remove(t,index,now,replacement,departed)
     local h=table.remove(t.records,index)
+    -- Gone by this addon's own count: the game's change of that slot is still to come.
+    if h.slot and not departed then t.left[h.slot]=now+6 end
     if replacement and h.slot then t.retired[h.slot]={start=h.nativeStart,untilTime=now+6,record=h} end
     if not replacement then Repair(t) end
     Changed(t,replacement and "replacement" or "expired-or-gone")
@@ -25,6 +27,7 @@ local function Oldest(t)
 end
 function H.Tick(t,now)
     for slot,r in pairs(t.retired) do if now>=r.untilTime then t.retired[slot]=nil end end
+    for slot,untilTime in pairs(t.left) do if now>=untilTime then t.left[slot]=nil end end
     for i=#t.records,1,-1 do
         local h=t.records[i]
         if h.source=="pending" and now>=h.castAt+5 then
@@ -58,6 +61,52 @@ local function Pending(t,now,nativeStart)
         if not h.slot and h.source=="pending" and now>=h.castAt and now-h.castAt<=5
             and (not nativeStart or nativeStart>=h.castAt-1) then return h end
     end
+end
+-- The contents of a slot are protected but the change of the slot is not: work
+-- out from which slot changed, and when, what happened (the idea is HawkTimer's,
+-- the code is not). Measured: a slot that holds a hawk changes when it leaves,
+-- and a replaced hawk may leave the slot just before the new one takes it.
+local LINK,REPEAT=5,0.3
+local function Link(t,h,slot,now,tentative,reason)
+    h.slot=slot;h.arrives=now;h.expires=now+t.maxDuration;h.source="event"
+    h.linkedAt=now;h.tentative=tentative or nil;h.lastSeen=nil;h.emptySince=nil
+    t.left[slot]=nil;t.retired[slot]=nil
+    Changed(t,reason)
+end
+local function HiddenChange(t,slot,now,occupied)
+    local index,guess
+    for i,h in ipairs(t.records) do
+        if h.slot==slot then index=i
+        elseif h.tentative and now-h.linkedAt<=LINK then guess=h end
+    end
+    local h=index and t.records[index]
+    if h then
+        if h.tentative and now-h.linkedAt<=LINK then
+            -- First the old hawk left this slot, now the new one is in it.
+            Link(t,h,slot,now,false,"arrival-confirmed")
+        elseif (h.linkedAt and now-h.linkedAt<REPEAT) or occupied or now<t.graceUntil then return
+        else Remove(t,index,now,false,true);t.reason="slot-changed" end
+        return
+    end
+    local pending=Pending(t,now)
+    if t.left[slot] and now<t.left[slot] then
+        t.left[slot]=nil
+        -- Either the old hawk leaving or the new one arriving: link it as a guess.
+        if pending then Link(t,pending,slot,now,true,"arrival-guessed") end
+    elseif guess then Link(t,guess,slot,now,false,"arrival-moved")
+    elseif pending then Link(t,pending,slot,now,false,"arrival-inferred") end
+end
+-- Which of two fixed places each hawk is drawn in. A hawk keeps its place.
+function H.Places(t)
+    local places,open={},{}
+    for _,h in ipairs(t.records) do
+        if h.place and not places[h.place] then places[h.place]=h else open[#open+1]=h end
+    end
+    table.sort(open,function(a,b) return a.castAt<b.castAt end)
+    for _,h in ipairs(open) do
+        for i=1,2 do if not places[i] then h.place=i;places[i]=h;break end end
+    end
+    return places
 end
 function H.Observe(t,rows,complete,changedSlot,now)
     local allEmpty=complete;local positives=0
@@ -99,12 +148,14 @@ function H.Observe(t,rows,complete,changedSlot,now)
                     if not t.observed then t.phase=nil end
                     Changed(t,"recovered-presence")
                 end
-                h.slot=slot;h.lastSeen=now;h.emptySince=nil
+                if h.slot~=slot or h.tentative then h.linkedAt=now end
+                h.slot=slot;h.lastSeen=now;h.emptySince=nil;h.tentative=nil;t.left[slot]=nil
                 if row.start then h.nativeStart=row.start end
                 if row.expires then h.expires=row.expires;h.arrives=row.start;h.source="game"
                 elseif h.source=="pending" then h.expires=now+18;h.arrives=now;h.source="event" end
             end
         elseif row.kind=="empty" or row.kind=="other" then
+            t.left[slot]=nil
             if retired then
                 -- Departure may precede arrival of the replacement in this slot.
                 retired.departed=true
@@ -113,22 +164,14 @@ function H.Observe(t,rows,complete,changedSlot,now)
                     local h=t.records[i]
                     if h.slot==slot and h.source~="pending" then
                         h.emptySince=h.emptySince or now
-                        if now-h.emptySince>=.2 then Remove(t,i,now,false) end
+                        if now-h.emptySince>=.2 then Remove(t,i,now,false,true) end
                     end
                 end
             end
         else
             -- Unknown is never proof of disappearance. Break negative continuity.
             for _,h in ipairs(t.records) do if h.slot==slot then h.emptySince=nil end end
-            if changedSlot==slot and not retired then
-                local occupied=false
-                for _,h in ipairs(t.records) do if h.slot==slot then occupied=true end end
-                local h=not occupied and Pending(t,now)
-                if h then
-                    h.slot=slot;h.arrives=now;h.expires=now+18;h.source="event"
-                    Changed(t,"arrival-inferred")
-                end
-            end
+            if changedSlot==slot and not row.foreign then HiddenChange(t,slot,now,row.occupied) end
         end
     end
     if allEmpty and t.supported and now>=t.graceUntil then

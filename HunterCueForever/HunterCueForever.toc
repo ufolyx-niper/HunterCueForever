@@ -16,6 +16,7 @@ Glow.lua
 UI.lua
 Sting.lua
 Trueshot.lua
+HawkBars.lua
 Skin.lua
 Options.lua
 Mana.lua

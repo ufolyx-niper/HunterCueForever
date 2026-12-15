@@ -19,7 +19,7 @@ local labels={
     burstDirection={right="向右展开",left="向左展开"},
 }
 ns.optionEnums=enums
-local layoutFields={trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
+local layoutFields={hawkWidth=true,hawkHeight=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
 local internalKeys={layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
 
@@ -385,6 +385,10 @@ local function buildReminders(pg)
     controls.stingStatus=addNote(cd,stingStatusText(),nil,nil,2)
     refreshers[#refreshers+1]=function() controls.stingStatus:SetText(stingStatusText()) end
 
+    cd=pg.section("雄鹰")
+    addToggle(cd,"hawkBars","显示雄鹰计时条")
+    addNote(cd,"每只雄鹰一条，显示剩余秒数，最多两条，没有雄鹰时不显示。位置可在解锁后拖动。")
+
     cd=pg.section("团本补蓝")
     local runeOn=function() return ns.db.manaRune==true end
     addToggle(cd,"manaPotion","特效法力药水")
@@ -431,6 +435,8 @@ local function buildLook(pg)
     addDropdown(cd,"burstDirection","爆发栏展开方向",true)
     addSlider(cd,"stingSize","钉刺图标大小",16,128,"%d px",true)
     addSlider(cd,"trueshotSize","强击光环图标大小",16,128,"%d px",true)
+    addSlider(cd,"hawkWidth","雄鹰计时条宽度",80,320,"%d px",true)
+    addSlider(cd,"hawkHeight","雄鹰计时条高度",10,40,"%d px",true)
     addSlider(cd,"manaSize","补蓝图标大小",24,72,"%d px",true)
     addSlider(cd,"manaGap","补蓝图标与主图标间距",0,80,"%d px",true)
     addSlider(cd,"trackingSize","追踪图标大小",16,64,"%d px",true)

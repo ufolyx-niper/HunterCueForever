@@ -179,12 +179,21 @@ function ns.ReadHawkSlots(changedSlot,force)
                     if start and start>=0 and start<=now+1 then row.start=start end
                     if duration and duration>0 and duration<=120 then row.duration=duration end
                     if row.start and row.duration and rateOK and (rate==nil or rate==1) then row.expires=start+duration end
-                elseif have==true and id and (ns.byID[id]=="immolation" or ns.byID[id]=="explosive") then row.kind="other" end
+                elseif have==true and id and (ns.byID[id]=="immolation" or ns.byID[id]=="explosive") then row.kind="other"
+                elseif have==true then
+                    -- Readably occupied. By something that is not a hawk, where its identity is readable too.
+                    row.occupied=true;row.foreign=name~=nil or id~=nil or nil
+                end
             end
         end
         if row.kind=="unknown" then complete=false end
     end
-    ns.HawkTracker.Observe(ns.hawkState,rows,complete,Num(ns.Clean(changedSlot)),now)
+    local changed=Num(ns.Clean(changedSlot))
+    if changedSlot~=nil and ns.TraceEvent then
+        local row=changed and rows[changed]
+        pcall(ns.TraceEvent,"totem",(changed or "s").."|"..(not row and "-" or row.kind=="unknown" and (row.foreign and "foreign" or "hidden") or row.kind),now)
+    end
+    ns.HawkTracker.Observe(ns.hawkState,rows,complete,changed,now)
     ns.hawks=ns.hawkState.records
 end
 local function Cooldown(id)
@@ -1233,6 +1242,7 @@ local function Event(_,event,...)
         if ns.CreateUI then ns.CreateUI() end
         if ns.InitSting then ns.InitSting() end
         if ns.InitTrueshot then pcall(ns.InitTrueshot) end
+        if ns.InitHawkBars then pcall(ns.InitHawkBars) end
         if ns.InitOptions then ns.InitOptions() end
         return
     end

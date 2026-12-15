@@ -35,11 +35,16 @@ function ns.RotationOrder(s)
     else Add("arcane","aimed") end
     return list
 end
--- Two-Hawks-one-Arcane eligibility, unchanged from 1.x.
+-- Two Hawks, then one Arcane. Where the count stands is unknown (a long
+-- reload): start over with a Hawk; one Hawk too many costs little, an empty
+-- icon costs the cast. Arcane is due but the target is inside its minimum
+-- range: Hawk has none, so it takes the place.
 local function Cadence(s,k)
     if k=="hawk" then
         if s.spec~="bm" then return false end
-        if s.hawkUnknown or s.hawkPhase==nil or (s.hawkPhase==2 and (s.spells.arcane or s.arcaneUnknown)) then return false end
+        if s.hawkUnknown then return false end
+        local arcane=s.spells.arcane
+        if s.hawkPhase==2 and (arcane or s.arcaneUnknown) and not (arcane and arcane.range==false) then return false end
     elseif k=="arcane" then
         if s.spec=="bm" then
             if s.hawkUnknown or (s.spells.hawk and s.hawkPhase~=2) then return false end

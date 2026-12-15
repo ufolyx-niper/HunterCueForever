@@ -37,18 +37,20 @@ ns.defaults = {aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirs
     markReminder="priority",markInCombat=true,markOnce=true,markLead=5,markGlow=true,cueLabels=true,
     stingEnabled=true,stingIdle=false,stingX=140,stingY=-100,stingSize=44,
     trueshotReminder=true,trueshotX=210,trueshotY=-100,trueshotSize=44,
+    hawkBars=true,hawkX=36,hawkY=-190,hawkWidth=160,hawkHeight=18,
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}
 ns.optionBounds={mainSize={24,160},burstSize={12,96},burstSpacing={0,40},rowGap={0,80},x={-4000,4000},y={-4000,4000}}
 ns.optionBounds.stingX={-4000,4000};ns.optionBounds.stingY={-4000,4000};ns.optionBounds.stingSize={16,128}
 ns.optionBounds.trueshotX={-4000,4000};ns.optionBounds.trueshotY={-4000,4000};ns.optionBounds.trueshotSize={16,128}
+ns.optionBounds.hawkX={-4000,4000};ns.optionBounds.hawkY={-4000,4000};ns.optionBounds.hawkWidth={80,320};ns.optionBounds.hawkHeight={10,40}
 ns.optionBounds.stingRefreshTime={1,60};ns.optionBounds.stingOpeningHealth={1,10000000}
 ns.optionBounds.burstX={-4000,4000};ns.optionBounds.burstY={-4000,4000}
 ns.optionBounds.manaSize={24,72};ns.optionBounds.manaGap={0,80};ns.optionBounds.runeHealth={70,100}
 ns.optionBounds.markLead={0,15}
 ns.optionBounds.trackingSize={16,64}
 ns.optionBounds.previewFontSize={10,48}
-ns.layoutKeys={"manaSize","manaGap","x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide","trueshotX","trueshotY","trueshotSize"}
-ns.positionKeys={x=true,y=true,stingX=true,stingY=true,trueshotX=true,trueshotY=true,burstX=true,burstY=true}
+ns.layoutKeys={"manaSize","manaGap","x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide","trueshotX","trueshotY","trueshotSize","hawkX","hawkY","hawkWidth","hawkHeight"}
+ns.positionKeys={x=true,y=true,stingX=true,stingY=true,trueshotX=true,trueshotY=true,hawkX=true,hawkY=true,burstX=true,burstY=true}
 for i,key in ipairs(ns.reminderOrder) do
     for _,axis in ipairs({"X","Y"}) do
         local field=key..axis

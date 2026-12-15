@@ -197,7 +197,7 @@ function ns.TraceIcon(s,out)
     if combat~=trace.combat then
         trace.combat=combat
         Line(now,combat and "combat" or "leave",s.spec or "?")
-        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.mask=nil;trace.maskLines=0
+        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.hawk=nil;trace.mask=nil;trace.maskLines=0
         if combat then
             -- What the clock is working with in this fight.
             local function D(key) local d=ns.ClockDuration and ns.ClockDuration(key,key);return d and string.format("%.2f",d) or "?" end
@@ -225,6 +225,12 @@ function ns.TraceIcon(s,out)
         local ok,a,b,c=pcall(ns.TrueshotProbeState)
         local aura=ok and table.concat({a,b,c},",") or "error"
         if aura~=trace.aura then trace.aura=aura;Line(now,"trueshot",aura) end
+    end
+    local hawks=ns.hawkState
+    if hawks and ns.known and ns.known.hawk then
+        local slots={};for i,h in ipairs(hawks.records) do slots[i]=(h.slot or "-")..(h.tentative and "?" or "") end
+        local text=(hawks.phase or "?").."|"..#hawks.records.."|"..table.concat(slots,",")
+        if text~=trace.hawk then trace.hawk=text;Line(now,"hawk",text,hawks.reason or "-") end
     end
     -- Sweep changes, capped per fight: enough to see a sweep that keeps restarting.
     local mask=(out.mask or "-")..(out.maskDuration and "+" or "")

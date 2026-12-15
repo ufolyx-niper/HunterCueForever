@@ -120,6 +120,7 @@ local function Render()
     if ns.RefreshEditControls then ns.RefreshEditControls() end
     if ns.UpdateStingPreview then ns.UpdateStingPreview() end
     if ns.UpdateTrueshotPreview then ns.UpdateTrueshotPreview() end
+    if ns.UpdateHawkBars then ns.UpdateHawkBars() end
     local preview=ns.preview==true
     if ns.RefreshMana then ns.RefreshMana() end
     local visible=ns.ShouldShow(ns.db,lastState,preview) and (not renderFault or preview)
@@ -239,6 +240,7 @@ function ns.ApplyUI()
     end
     if ns.ApplySting then ns.ApplySting() end
     if ns.ApplyTrueshot then ns.ApplyTrueshot() end
+    if ns.ApplyHawkBars then ns.ApplyHawkBars() end
     Render()
 end
 local function AbortDrag()
@@ -249,6 +251,7 @@ function ns.EndPreview()
     ns.preview=false;AbortDrag()
     if ns.StopStingDrag then ns.StopStingDrag(false) end
     if ns.StopTrueshotDrag then ns.StopTrueshotDrag(false) end
+    if ns.StopHawkDrag then ns.StopHawkDrag(false) end
     Render()
 end
 function ns.FinishPreview()
@@ -256,6 +259,7 @@ function ns.FinishPreview()
     if ns.groupDragging then group:GetScript("OnDragStop")(group) end
     if ns.StopStingDrag then ns.StopStingDrag(true) end
     if ns.StopTrueshotDrag then ns.StopTrueshotDrag(true) end
+    if ns.StopHawkDrag then ns.StopHawkDrag(true) end
     ns.EndPreview()
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
