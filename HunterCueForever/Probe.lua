@@ -201,7 +201,7 @@ function ns.TraceIcon(s,out)
         if combat then
             -- What the clock is working with in this fight.
             local function D(key) local d=ns.ClockDuration and ns.ClockDuration(key,key);return d and string.format("%.2f",d) or "?" end
-            Line(now,"config","talent",ns.clockTalent==nil and "unread" or ns.clockTalent,"arcane",D("arcane"),"aimed",D("aimed"),"multi",D("multi"),"sniper",D("sniper"),"volley",D("volley"),"markbox",ns.markProbeBuilt==true and "built" or ns.markProbeBuilt==false and "failed" or "off")
+            Line(now,"config","talent",ns.clockTalent==nil and "unread" or ns.clockTalent,"arcane",D("arcane"),"aimed",D("aimed"),"multi",D("multi"),"sniper",D("sniper"),"volley",D("volley"),"markbox",ns.markGate and "built" or ns.markGateFailed and "failed" or "off")
             Line(now,"target",trace.selection or 0,TargetKind())
         end
     end

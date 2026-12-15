@@ -371,8 +371,7 @@ local function buildReminders(pg)
     addToggle(cd,"markInCombat","战斗中提醒",false,markOn)
     addToggle(cd,"markOnce","已上印记后，本场战斗切换目标不再提醒",false,markOn)
     addToggle(cd,"markGlow","缺失且可施放时发光",false,markOn)
-    addSlider(cd,"markLead","提前提醒秒数，0 为关闭",0,15,"%d 秒",false,markOn)
-    addNote(cd,"战斗中若读不到目标减益，按您本人的施放记录判断，无法得知其他猎人的印记。")
+    addNote(cd,"由游戏判断目标是否有印记，有印记时隐藏提醒。")
 
     cd=pg.section("毒蛇钉刺")
     addToggle(cd,"stingEnabled","显示毒蛇钉刺")
@@ -387,7 +386,7 @@ local function buildReminders(pg)
 
     cd=pg.section("雄鹰")
     addToggle(cd,"hawkBars","显示雄鹰计时条")
-    addNote(cd,"每只雄鹰一条，显示剩余秒数，最多两条，没有雄鹰时不显示。位置可在解锁后拖动。")
+    addNote(cd,"每只雄鹰一条，显示剩余秒数，最多两条。没有雄鹰时隐藏，解锁后可拖动。")
 
     cd=pg.section("团本补蓝")
     local runeOn=function() return ns.db.manaRune==true end
@@ -449,12 +448,12 @@ local function buildAbout(pg)
     addNote(cd,"/hcf 打开设置 · /hcf status 查看当前判断")
 
     cd=pg.section("已知局限")
-    addNote(cd,"印记：战斗中读不到目标减益时，无法得知其他猎人的印记，也无法得知印记被抵抗或提前消失。")
+    addNote(cd,"印记：副本内无法区分目标，切回原目标也不提醒。被标记的目标提前死亡后，本场战斗中其余目标在施放印记后 2 分钟内仍不提醒。")
     addNote(cd,"公共冷却或读条期间图标保持不变。可以出手而尚未施放时，只有优先级更高的技能结束冷却才会替换它。")
-    addNote(cd,"团本首领战中的冷却读取和补蓝提醒尚未实测。")
+    addNote(cd,"兽王专精、雄鹰计时条、其他猎人的印记、团本首领战中的冷却读取和团本补蓝提醒尚未在游戏内实测。")
 
     cd=pg.section()
-    addToggle(cd,"probe","记录战斗中数据是否可读、主图标变化和出手顺序，不保存名字")
+    addToggle(cd,"probe","记录数据可读性、主图标变化、出手顺序、雄鹰栏位变化和目标分类，不保存名字")
 
     cd=pg.section()
     local row=cd.row(44)
