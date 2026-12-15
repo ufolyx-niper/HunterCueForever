@@ -396,8 +396,8 @@ local function buildReminders(pg)
     addToggle(cd,"trackingReminder","提示当前目标所需的追踪")
 
     cd=pg.section("强击光环")
-    addToggle(cd,"trueshotReminder","战斗中缺少强击光环时提醒")
-    addNote(cd,"已学习强击光环时生效。图标位置可在解锁后拖动。")
+    addToggle(cd,"trueshotReminder","缺少强击光环时提醒")
+    addNote(cd,"已学习强击光环时生效，战斗内外都会提醒，在城市和旅店休息时不提醒。图标位置可在解锁后拖动。")
 end
 
 local function buildLook(pg)

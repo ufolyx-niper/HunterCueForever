@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Trueshot Aura reminder. In combat, with the talent learned, a glowing icon
--- is shown while the aura is missing from the player. Whether it is missing is
+-- Trueshot Aura reminder. With the talent learned, in and out of combat (so it
+-- can be put up before a pull) but not while resting in a city or inn, a
+-- glowing icon is shown while the aura is missing from the player. Whether it is missing is
 -- decided by the game's own aura container (the same mechanism as the sting
 -- monitor): the addon never reads the player's buffs.
 local _, ns = ...
@@ -91,8 +92,10 @@ local function Known()
 end
 local function Refresh()
     local dead = UnitIsDeadOrGhost("player")
+    local okRest, resting = pcall(IsResting)
+    resting = okRest and not IsSecret(resting) and resting == true
     root:SetShown(initialized == true and not unsupported and ns.db.enabled and ns.db.trueshotReminder
-        and known == true and combat == true and not IsSecret(dead) and dead == false)
+        and known == true and (combat == true or not resting) and not IsSecret(dead) and dead == false)
 end
 function ns.UpdateTrueshotPreview()
     local editing = ns.preview == true and not ns.LayoutLockedByCombat()
@@ -157,7 +160,7 @@ local events = CreateFrame("Frame")
 ns.trueshotEvents = events
 for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED",
     "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "CHARACTER_POINTS_CHANGED", "PLAYER_DEAD", "PLAYER_ALIVE",
-    "PLAYER_UNGHOST", "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED"}) do
+    "PLAYER_UNGHOST", "PLAYER_UPDATE_RESTING", "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED"}) do
     pcall(events.RegisterEvent, events, event)
 end
 events:SetScript("OnEvent", function(_, event)
