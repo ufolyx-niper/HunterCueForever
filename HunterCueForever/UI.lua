@@ -112,9 +112,11 @@ local function Render()
         if key~=displayedKey or id~=displayedID or preview~=wasPreview then
             icon:SetTexture(ns.SpellIcon(key));displayedKey=key;displayedID=id
         end
-        local drawn=ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
-        -- A colour icon that still has a wait must carry a sweep. If none can be drawn, show it grey.
-        icon:SetDesaturated(grey or (not preview and (lastOutput.needMask==true or lastOutput.mask~=nil) and not drawn))
+        ns.DrawMainCooldown(cd,key,lastState,lastOutput,preview)
+        -- Colour and grey carry the meaning on their own; the sweep is an extra.
+        -- Field 2026-12-14: tying the colour to whether a sweep could be drawn
+        -- made the icon flicker between colour and grey.
+        icon:SetDesaturated(grey)
         if digits then
             ns.waitDigits:SetText(tostring(math.ceil(seconds)))
             if ns.waitDigits.hcfSize~=ns.db.previewFontSize then

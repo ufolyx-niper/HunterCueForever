@@ -197,7 +197,7 @@ function ns.TraceIcon(s,out)
     if combat~=trace.combat then
         trace.combat=combat
         Line(now,combat and "combat" or "leave",s.spec or "?")
-        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil
+        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.mask=nil;trace.maskLines=0
         if combat then
             -- What the clock is working with in this fight.
             local function D(key) local d=ns.ClockDuration and ns.ClockDuration(key,key);return d and string.format("%.2f",d) or "?" end
@@ -225,6 +225,12 @@ function ns.TraceIcon(s,out)
         local ok,a,b,c=pcall(ns.TrueshotProbeState)
         local aura=ok and table.concat({a,b,c},",") or "error"
         if aura~=trace.aura then trace.aura=aura;Line(now,"trueshot",aura) end
+    end
+    -- Sweep changes, capped per fight: enough to see a sweep that keeps restarting.
+    local mask=(out.mask or "-")..(out.maskDuration and "+" or "")
+    if mask~=trace.mask then
+        trace.mask=mask;trace.maskLines=(trace.maskLines or 0)+1
+        if trace.maskLines<=60 then Line(now,"mask",mask,s.gcd==true and "gcd" or "free",s.gcdClock and "clock" or "read",type(s.gcdRemaining)=="number" and string.format("%.2f",s.gcdRemaining) or "-") end
     end
     local shown=(out.key or out.text or "none").."|"..(out.key and (out.grey and "grey" or "colour") or "-")
     if shown~=trace.shown then

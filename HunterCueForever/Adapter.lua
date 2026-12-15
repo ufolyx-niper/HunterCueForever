@@ -969,6 +969,12 @@ function ns.Snapshot(observeSting)
         local left,started=ns.ClockGCD(now)
         gcd.clock=true;gcd.active=left>0;gcd.remaining=left>0 and left or nil;gcd.start=started
     end
+    -- Whatever the game reports, a global cooldown the addon timed itself has a
+    -- known start and end: use them for the sweep.
+    if gcd.active==true and not gcd.remaining then
+        local left,started=ns.ClockGCD(now)
+        if left>0 then gcd.remaining=left;gcd.start=started end
+    end
     s.gcdClock=gcd.clock
     s.gcdEstimated=gcd.estimated
     s.gcd=gcd.active==true;s.gcdKnown=gcd.active~=nil;s.gcdStart=gcd.start;s.gcdRemaining=gcd.remaining;s.gcdDuration=gcdObject
@@ -1052,8 +1058,11 @@ function ns.DrawMainCooldown(frame,key,s,out,preview)
     elseif out.mask=="cast" and out.maskStart and out.maskDuration and out.maskDuration>0 then
         shown=Timer("cast",out.maskStart,out.maskDuration)
     elseif out.mask=="gcd" then
-        shown=Native(s.gcdDuration)
-        if not shown and out.maskStart and out.maskDuration and out.maskDuration>0 then shown=Timer("gcd",out.maskStart,out.maskDuration) end
+        -- The addon's own timing first: it is what decided the icon.
+        if out.maskStart and out.maskDuration and out.maskDuration>0 then shown=Timer("gcd",out.maskStart,out.maskDuration)
+        elseif frame.hcfTimerKind=="gcd" and frame.hcfTimerStart and frame.hcfTimerStart+frame.hcfTimerSpan>now then
+            shown=true -- a sweep already running is left alone when one refresh lacks the timing
+        else shown=Native(s.gcdDuration) end
     elseif out.mask=="own" and out.maskStart and out.maskDuration and out.maskDuration>0 then
         shown=Timer("own:"..key,out.maskStart,out.maskDuration)
     elseif out.mask=="spell" then
