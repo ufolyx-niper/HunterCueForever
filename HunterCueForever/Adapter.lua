@@ -417,18 +417,22 @@ function ns.TargetChanged()
     ns.generation=ns.generation+1;ns.inferred={};ns.pending={};ns.attempts={};ns.meleeSince=nil;ns.lastAuto=nil
     if ns.ClearRotation then ns.ClearRotation() end
 end
+-- Until a provisional press is settled the game may still report the spell and
+-- its family as ready: do not offer them meanwhile.
+local function FenceProvisional(key)
+    local untilTime=ns.ClockProvisional(key) and ns.ClockProvisionalEnd() or nil
+    for _,member in ipairs(ns.family[key] or {key}) do ns.cooldownCache[member]=nil;ns.fences[member]=untilTime end
+end
 function ns.Sent(unit,targetName,guid,id)
     unit=ns.Clean(unit);targetName=ns.Clean(targetName);guid=ns.Clean(guid);id=ns.Clean(id)
     if unit~="player" or type(guid)~="string" or type(id)~="number" then return end
     local key=ns.byID[id]
     if key and key~="auto" and not ns.burstOption[key] then
         local at=Now()
-        if ns.ClockSent(key,at,ns.family[key]) then
+        if ns.ClockSent(key,at,ns.family[key],guid) then
             -- No cast bar will announce this one: the press itself is the action.
             ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=at;ns.lastActionKey=key
-            -- Until the success arrives the game may still report the spell
-            -- and its family as ready: do not offer them meanwhile.
-            for _,member in ipairs(ns.family[key] or {key}) do ns.cooldownCache[member]=nil;ns.fences[member]=at+0.6 end
+            FenceProvisional(key)
         end
         -- A request aimed at a differently named unit is not for the current target.
         local current=Call(UnitName,"target")
@@ -491,7 +495,7 @@ function ns.Succeeded(unit,guid,id)
         local out,sent=ns.sentCasts[guid],ns.pending[guid]
         -- Sent at a differently named unit (focus, mouseover): held, but not by this target.
         local away=out and out.elsewhere
-        ns.markHeld={expires=now+MARK_DURATION,generation=away and -1 or (out and out.generation or ns.generation),
+        ns.markHeld={at=now,expires=now+MARK_DURATION,generation=away and -1 or (out and out.generation or ns.generation),
             guid=not away and sent and sent.key=="mark" and sent.target or nil}
     end
     if key=="mark" and type(Call(UnitGUID,"target"))~="string" then
@@ -1029,7 +1033,10 @@ function ns.Snapshot(observeSting)
     s.markLead=db.markLead
     s.mark,s.markEstimated,s.markBackoff,s.markRemaining=AuraState("mark",now)
     local held=ns.markHeld
-    if held and (held.expires<=now or (ns.markRestAt and now-ns.markRestAt>=MARK_REST)) then ns.markHeld=nil;held=nil end
+    if held and (held.expires<=now or (ns.markRestAt and held.at<=ns.markRestAt and now-ns.markRestAt>=MARK_REST)) then
+        -- Only a Mark from the fight that ended; one cast since is for the next pull.
+        ns.markHeld=nil;held=nil
+    end
     s.markElsewhere=false
     if held and db.markOnce and s.mark~=true then
         local guid=Call(UnitGUID,"target")
@@ -1253,20 +1260,23 @@ local function Event(_,event,...)
         estimatedEnds={};estimatedGCD=nil;ns.ClockReset()
     end
     if event=="UNIT_SPELLCAST_FAILED" or event=="UNIT_SPELLCAST_FAILED_QUIET" then
-        local _,_,id=...
-        id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
+        local _,guid,id=...
+        guid=ns.Clean(guid);id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
         if key then
-            if ns.ClockProvisional(key) then for _,member in ipairs(ns.family[key] or {key}) do ns.fences[member]=nil end end
-            ns.ClockFailed(key,Now());ns.refreshShot=true
+            if ns.ClockProvisional(key) then ns.ClockFailed(key,Now(),guid);FenceProvisional(key) end
+            ns.refreshShot=true
         end
     end
     if event=="UNIT_SPELLCAST_START" or event=="UNIT_SPELLCAST_INTERRUPTED" then
-        local _,_,id=...
-        id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
+        local _,guid,id=...
+        guid=ns.Clean(guid);id=ns.Clean(id);local key=type(id)=="number" and ns.byID[id] or nil
         local at=Now()
         if event=="UNIT_SPELLCAST_START" then
             if key and key~="auto" and not ns.burstOption[key] then ns.ClockStart(key,at) end
-        else ns.ClockInterrupt(key,at);ns.ClockFailed(key,at) end
+        else
+            if key and ns.ClockProvisional(key) then ns.ClockFailed(key,at,guid);FenceProvisional(key)
+            else ns.ClockInterrupt(key,at) end
+        end
         if ns.TraceEvent then pcall(ns.TraceEvent,event=="UNIT_SPELLCAST_START" and "start" or "fail",key or "other",at) end
     end
     if trackingTalentEvents[event] then clockConfigAt=nil end

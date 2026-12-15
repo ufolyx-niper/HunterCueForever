@@ -82,9 +82,13 @@ end
 -- A request left for the server. A spell without a cast bar (Multi-Shot)
 -- counts as pressed from here: its global cooldown and cooldown start now,
 -- provisionally, and are taken back if no success follows.
--- Returns true when the press was taken provisionally.
-function ns.ClockSent(key,now,members)
+-- Returns true when the press was taken provisionally. Further presses of the
+-- same spell join it: it is taken back only when every one of them has failed.
+function ns.ClockSent(key,now,members,guid)
     c.fuzzyUntil=math.max(c.fuzzyUntil,now+1)
+    if c.provisional and c.provisional.key==key then
+        table.insert(c.provisional.requests,{guid=guid,at=now});return false
+    end
     -- Pressed deep inside a global cooldown: the server will most likely
     -- refuse it. Only a press at the end of one (the queue window) counts.
     if not LAG[key] or c.provisional or now<c.gcdEnd-0.4 then return false end
@@ -96,14 +100,36 @@ function ns.ClockSent(key,now,members)
         local d=ns.ClockDuration(key,member)
         if d then c.ends[member]=start+LAG[key]+d;c.set[member]=start end
     end
-    c.provisional={key=key,at=now,start=start,previous=previous,gcdEnd=c.gcdEnd,gcdStart=c.gcdStart}
+    c.provisional={key=key,requests={{guid=guid,at=now}},start=start,previous=previous,gcdEnd=c.gcdEnd,gcdStart=c.gcdStart}
     c.starts[key]=start
     c.gcdEnd=start+GCD;c.gcdStart=start
     return true
 end
 function ns.ClockProvisional(key) return c.provisional~=nil and c.provisional.key==key end
-function ns.ClockFailed(key,now)
-    if c.provisional and (not key or c.provisional.key==key) then Revert(now) end
+-- No success within this time after the start: taken back.
+function ns.ClockProvisionalEnd() return c.provisional and c.provisional.start+1 end
+-- Field 2026-12-15: a second press refused while the first was still firing
+-- took the first one's global cooldown away. Only the request that failed goes.
+function ns.ClockFailed(key,now,guid)
+    local p=c.provisional
+    if not p or p.key~=key then return end
+    local index
+    for i,request in ipairs(p.requests) do if guid~=nil and request.guid==guid then index=i end end
+    -- A failure without a usable identity counts only when there is no doubt.
+    if not index and #p.requests==1 and (guid==nil or p.requests[1].guid==nil) then index=1 end
+    if not index then return end
+    table.remove(p.requests,index)
+    local first=p.requests[1]
+    if not first then Revert(now);return end
+    -- A later press replaced the first one: everything counts from that press.
+    local start=math.max(first.at,p.gcdEnd)
+    if start<=p.start then return end
+    for member in pairs(p.previous) do
+        local d=ns.ClockDuration(key,member)
+        if d then c.ends[member]=start+LAG[key]+d;c.set[member]=start end
+    end
+    if c.gcdStart==p.start then c.gcdStart=start;c.gcdEnd=start+GCD end
+    c.starts[key]=start;p.start=start
 end
 -- Called every refresh. Takes back a provisional press that never fired, and
 -- a cast bar that vanished without a success.
