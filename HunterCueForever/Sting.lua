@@ -405,6 +405,16 @@ local function OpeningThreshold(now)
         -- Put the float boundary between the two adjacent whole HP values.
         return (openingHealth - 0.5) / targetMaxHealth
     end
+    -- Field 2026-12-14: the target's maximum health is protected in combat,
+    -- in dungeons and outdoors alike, so the health floor can never be
+    -- checked there. Its classification is readable: an elite or boss is
+    -- taken as worth an opening sting; an ordinary creature is not guessed.
+    if not targetMaxHealth then
+        local okKind, kind = pcall(UnitClassification, "target")
+        if okKind and not IsSecret(kind) and (kind == "elite" or kind == "rareelite" or kind == "worldboss") then
+            return EPSILON
+        end
+    end
 end
 
 local function UpdateEstimate(now)
