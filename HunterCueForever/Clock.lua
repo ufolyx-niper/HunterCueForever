@@ -115,8 +115,9 @@ function ns.ClockFailed(key,now,guid)
     if not p or p.key~=key then return end
     local index
     for i,request in ipairs(p.requests) do if guid~=nil and request.guid==guid then index=i end end
-    -- A failure without a usable identity counts only when there is no doubt.
-    if not index and #p.requests==1 and (guid==nil or p.requests[1].guid==nil) then index=1 end
+    -- An unreadable failure may belong to a press that was never recorded: it
+    -- does not touch a known one. The time limit takes back what never fires.
+    if not index and #p.requests==1 and guid==nil and p.requests[1].guid==nil then index=1 end
     if not index then return end
     table.remove(p.requests,index)
     local first=p.requests[1]
