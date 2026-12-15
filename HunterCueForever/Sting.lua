@@ -68,9 +68,6 @@ local STING_RANKS = {
     [13553] = true, [13554] = true, [13555] = true, [25295] = true,
 }
 local FILTER = "HARMFUL|PLAYER"
--- Field verification only (see BuildMarkProbe).
-local MARK_ICON = "Interface\\Icons\\Ability_Hunter_SniperShot"
-local MARK_RANKS = { [1130] = true, [14323] = true, [14324] = true, [14325] = true }
 local ELEMENTAL_TYPE = 4
 local LAYOUT_TEMPLATE = "DisableUntrustedLayoutScriptsTemplate"
 local MIN_TIME = 2
@@ -97,7 +94,6 @@ local thresholdCurve, transparent, opaque
 local elapsedUpdate = 0
 local initialized, unsupported, estimatorReady
 local timerContainer, missingContainer
-local markProbe
 local missingClip, targetCreatureType
 local openingHighlight, openingEndsAt, targetMaxHealth
 local openingShown=false
@@ -275,43 +271,6 @@ end
 -- Hunter's Mark icon under the sting monitor, drawn by the game whenever ANY
 -- player's Mark is on the target, and an invisible one-element group whose
 -- width the recorder tries to read. Nothing here feeds a reminder.
-local function BuildMarkProbe()
-    local holder = CreateFrame("Frame", nil, root, LAYOUT_TEMPLATE)
-    holder:SetSize(20, 20)
-    holder:SetPoint("TOPLEFT", root, "BOTTOMLEFT", 0, -GLOW_PAD - 2)
-    local shown = NewAuraContainer()
-    shown:AddAuraSlot("mark-probe", "HARMFUL", {
-        candidateFilters = { includeSpellIDs = MARK_RANKS },
-        initializeFrame = function(button)
-            button:ClearAllPoints()
-            button:SetAllPoints(holder)
-            button:SetMouseClickEnabled(false)
-            button:EnableMouseMotion(false)
-            local icon = button:CreateTexture(nil, "ARTWORK")
-            icon:SetAllPoints(button)
-            icon:SetTexture(MARK_ICON)
-            icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-            button:SetIcon(icon)
-        end,
-    })
-    shown:SetUnit("target")
-    shown:SetEnabled(true)
-    local width = NewAuraContainer()
-    width:ClearAllPoints();width:SetPoint("TOPLEFT", holder, "TOPRIGHT", 4, 0)
-    width:AddAuraGroup("mark-width", "HARMFUL", {
-        candidateFilters = { includeSpellIDs = MARK_RANKS },
-        maxFrameCount = 1,
-        layout = { elementWidth = 21, elementHeight = 20 },
-        initializeFrame = function(button)
-            button:SetSize(21, 20)
-            button:SetMouseClickEnabled(false)
-            button:EnableMouseMotion(false)
-        end,
-    })
-    width:SetUnit("target")
-    width:SetEnabled(true)
-    markProbe = width
-end
 -- For the recorder: what the monitor is doing, as short flags. No names.
 local function Width(frame)
     if not frame then return "-" end
@@ -323,7 +282,7 @@ function ns.StingProbeState()
     local quiet = ns.StingQuietReason and ns.StingQuietReason(GetTime())
     return (root:IsShown() and "on" or "off"), (missingClip and missingClip:IsShown() and "ask" or "quiet"),
         (openingShown and "open" or "-"), (estimatesVisible and "est" or "-"), (targetMaxHealth and "max" or "nomax"),
-        Width(missingContainer), Width(markProbe), (quiet and "q" or "-")
+        Width(missingContainer), (ns.MarkGateWidth and ns.MarkGateWidth() or "-"), (quiet and "q" or "-")
 end
 
 local function NewColorCurve()
@@ -492,7 +451,6 @@ Initialize = function()
     if type(UnitHealthPercent) == "function" then
         estimatorReady = pcall(BuildEstimateDisplay, missingClip)
     end
-    if ns.db.probe then ns.markProbeBuilt = pcall(BuildMarkProbe) end
     initialized = true
     ns.stingInitialized=true;ns.stingEstimatorReady=estimatorReady==true
     ApplySettings()

@@ -80,6 +80,41 @@ local function Label(owner,anchor)
     label:Hide()
     return label
 end
+-- Hunter's Mark reminder gate. Whether the target carries a Mark (anyone's) is
+-- decided by the game's own aura container, the mechanism of the sting
+-- monitor: one invisible element, 1 px wide while the Mark is missing and the
+-- full padded width while it is present. The reminder button sits in a clip
+-- frame hanging off that element's right edge, so it can only be seen while
+-- the target has no Mark. Field 2026-12-14: works in dungeons, where the
+-- addon itself cannot read the target's debuffs.
+local MARK_BASE,MARK_PAD=44,12
+local function BuildMarkGate(b)
+    local template="DisableUntrustedLayoutScriptsTemplate"
+    C_AddOns.LoadAddOn("Blizzard_AuraContainer")
+    local holder=CreateFrame("Frame",nil,group,template);holder:SetSize(MARK_BASE,MARK_BASE)
+    local gate=CreateFrame("AuraContainer",nil,holder,"CustomAuraContainerTemplate")
+    gate:SetPoint("TOPLEFT",holder,"TOPLEFT",-MARK_PAD,MARK_PAD)
+    local ranks={};for _,id in ipairs(ns.spells.mark) do ranks[id]=true end
+    local w,h=MARK_BASE+2*MARK_PAD+1,MARK_BASE+2*MARK_PAD
+    gate:AddAuraGroup("mark-present","HARMFUL",{
+        candidateFilters={includeSpellIDs=ranks},maxFrameCount=1,
+        layout={elementWidth=w,elementHeight=h},
+        initializeFrame=function(button) button:SetSize(w,h);button:SetMouseClickEnabled(false);button:EnableMouseMotion(false) end,
+    })
+    gate:SetUnit("target");gate:SetEnabled(true)
+    local clip=CreateFrame("Frame",nil,holder,template);clip:SetClipsChildren(true)
+    clip:SetPoint("TOPLEFT",gate,"TOPRIGHT",-1,0);clip:SetPoint("BOTTOMRIGHT",holder,"BOTTOMRIGHT",MARK_PAD,-MARK_PAD)
+    -- Everything above can fail on an unsupported client; only then is the button moved.
+    b:SetParent(clip);b:ClearAllPoints();b:SetAllPoints(holder)
+    ns.markHolder=holder;ns.markGate=gate;ns.markClip=clip
+    return true
+end
+function ns.MarkGateWidth()
+    local gate=ns.markGate;if not gate then return "-" end
+    local ok,w=pcall(gate.GetWidth,gate)
+    if not ok or (issecretvalue and issecretvalue(w)) then return "s" end
+    return type(w)=="number" and tostring(math.floor(w+.5)) or "?"
+end
 local function Render()
     if not root then return end
     if ns.RefreshEditControls then ns.RefreshEditControls() end
@@ -177,6 +212,10 @@ function ns.ApplyUI()
     trackingIcon:SetSize(ns.db.trackingSize,ns.db.trackingSize);trackingIcon:ClearAllPoints()
     if side=="right" then trackingIcon:SetPoint("LEFT",mainButton,"RIGHT",4,0)
     else trackingIcon:SetPoint("RIGHT",mainButton,"LEFT",-4,0) end
+    -- Built once, never under combat lockdown (a login or reload in combat waits for the fight to end).
+    if not ns.markHolder and not ns.markGateFailed and buttons.mark and not ns.LayoutLockedByCombat() then
+        if not pcall(BuildMarkGate,buttons.mark) then ns.markGateFailed=true end
+    end
     if not ns.groupDragging then
         slots=ns.ReminderSlots(ns.db,ns.known)
         local gl=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark");ns.groupLayout=gl
@@ -186,8 +225,16 @@ function ns.ApplyUI()
         group:SetSize(gl.width,gl.height);group:SetScale(scale);group:ClearAllPoints()
         group:SetPoint("CENTER",UIParent,"CENTER",ax,ay)
         for i,k in ipairs(slots) do
-            local b=buttons[k];b.visualSize=k=="mark" and gl.markSize or gl.size;b:SetSize(b.visualSize,b.visualSize);b:ClearAllPoints()
-            b:SetPoint("CENTER",group,"CENTER",gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0)),0)
+            local b=buttons[k];local size=k=="mark" and gl.markSize or gl.size
+            local offset=gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0))
+            if k=="mark" and ns.markHolder then
+                -- Fixed clip geometry inside the holder; the size is its scale.
+                local scale=size/MARK_BASE
+                b.visualSize=MARK_BASE;ns.markHolder:SetScale(scale);ns.markHolder:ClearAllPoints()
+                ns.markHolder:SetPoint("CENTER",group,"CENTER",offset/scale,0)
+            else
+                b.visualSize=size;b:SetSize(size,size);b:ClearAllPoints();b:SetPoint("CENTER",group,"CENTER",offset,0)
+            end
         end
     end
     if ns.ApplySting then ns.ApplySting() end
@@ -276,7 +323,12 @@ function ns.CreateUI()
         ns.ApplyUI();if ns.RefreshOptions then ns.RefreshOptions() end
     end)
     for _,key in ipairs(ns.reminderOrder) do
-        local b=CreateFrame("Button",nil,group);b:RegisterForClicks("RightButtonUp");b:SetScript("OnClick",OpenSettings)
+        local b
+        if key=="mark" then
+            local ok,made=pcall(CreateFrame,"Button",nil,group,"DisableUntrustedLayoutScriptsTemplate")
+            b=ok and made or nil
+        end
+        b=b or CreateFrame("Button",nil,group);b:RegisterForClicks("RightButtonUp");b:SetScript("OnClick",OpenSettings)
         b.icon=b:CreateTexture(nil,"ARTWORK");b.icon:SetAllPoints(b);b.icon:SetTexCoord(.08,.92,.08,.92)
         ns.CreateGlow(b,ns.db.burstSize)
         if key=="mark" then
