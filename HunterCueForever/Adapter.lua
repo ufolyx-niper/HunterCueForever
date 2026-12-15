@@ -389,6 +389,7 @@ end
 -- and by a readable debuff whose remaining time is also readable (any
 -- hunter's). A Mark seen without a readable end writes nothing.
 local MARK_DURATION=120
+local MARK_REST=8
 function RecordMark(guid,expires,now)
     ns.markSeen[guid]=expires
     local count,oldest,oldestAt=0,nil,nil
@@ -1019,7 +1020,7 @@ function ns.Snapshot(observeSting)
     s.markLead=db.markLead
     s.mark,s.markEstimated,s.markBackoff,s.markRemaining=AuraState("mark",now)
     local held=ns.markHeld
-    if held and held.expires<=now then ns.markHeld=nil;held=nil end
+    if held and (held.expires<=now or (ns.markRestAt and now-ns.markRestAt>=MARK_REST)) then ns.markHeld=nil;held=nil end
     s.markElsewhere=false
     if held and db.markOnce and s.mark~=true then
         local guid=Call(UnitGUID,"target")
@@ -1268,8 +1269,12 @@ local function Event(_,event,...)
         if ns.targetEstimate and ns.TargetEstimator then ns.TargetEstimator.CancelUpgrade(ns.targetEstimate) end
     elseif event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_REGEN_DISABLED" then ns.ResetTargets() end
     if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" then ns.enteringCombat=nil end
-    -- The fight is over: the next pull gets its own Mark reminder.
-    if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_DEAD" then ns.markHeld=nil end
+    -- The fight is over: the next pull gets its own Mark reminder. Field
+    -- 2026-12-15: Feign Death drops combat for a second or two in the middle of
+    -- a fight, so leaving combat only counts once it has lasted MARK_REST seconds.
+    if event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_DEAD" then ns.markHeld=nil;ns.markRestAt=nil
+    elseif event=="PLAYER_REGEN_ENABLED" then ns.markRestAt=Now()
+    elseif event=="PLAYER_REGEN_DISABLED" then ns.markRestAt=nil end
     if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_REGEN_DISABLED" then ns.layoutRefreshPending=true end
     if event=="PLAYER_REGEN_DISABLED" then
         ns.enteringCombat=true -- Lockdown can still be false inside this event callback.
