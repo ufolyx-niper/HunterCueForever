@@ -19,7 +19,7 @@ local labels={
     burstDirection={right="向右展开",left="向左展开"},
 }
 ns.optionEnums=enums
-local layoutFields={hawkWidth=true,hawkHeight=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
+local layoutFields={hawkWidth=true,hawkHeight=true,hawkFont=true,swingWidth=true,swingHeight=true,swingFont=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
 local internalKeys={layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
 
@@ -384,9 +384,24 @@ local function buildReminders(pg)
     controls.stingStatus=addNote(cd,stingStatusText(),nil,nil,2)
     refreshers[#refreshers+1]=function() controls.stingStatus:SetText(stingStatusText()) end
 
-    cd=pg.section("雄鹰")
+    cd=pg.section("雄鹰计时条")
+    local hawkOn=function() return ns.db.hawkBars==true end
     addToggle(cd,"hawkBars","显示雄鹰计时条")
-    addNote(cd,"每只雄鹰一条，显示剩余秒数，最多两条。没有雄鹰时隐藏，解锁后可拖动。")
+    addSlider(cd,"hawkWidth","长度",80,400,"%d px",true,hawkOn)
+    addSlider(cd,"hawkHeight","粗细",3,40,"%d px",true,hawkOn)
+    addSlider(cd,"hawkFont","文字大小",8,24,"%d px",true,hawkOn)
+    addNote(cd,"每只雄鹰一条，显示剩余秒数，最多两条。没有雄鹰时隐藏。")
+
+    cd=pg.section("自动射击计时条")
+    local swingOn=function() return ns.db.swingBar==true end
+    addToggle(cd,"swingBar","显示自动射击计时条")
+    addToggle(cd,"swingText","显示文字",false,swingOn)
+    addToggle(cd,"swingStill","停步提示",false,swingOn)
+    addSlider(cd,"swingWidth","长度",80,400,"%d px",true,swingOn)
+    addSlider(cd,"swingHeight","粗细",3,40,"%d px",true,swingOn)
+    addSlider(cd,"swingFont","文字大小",8,24,"%d px",true,swingOn)
+    addNote(cd,"灰蓝色可以移动，黄色需要站定，红色表示移动中无法射出，灰色表示射击未按时射出。白线为停步位置。开始自动射击后显示。")
+    addNote(cd,"两种计时条的位置在「外观与位置」页解锁后拖动。粗细小于文字时，文字显示在条的下方。")
 
     cd=pg.section("团本补蓝")
     local runeOn=function() return ns.db.manaRune==true end
@@ -434,12 +449,11 @@ local function buildLook(pg)
     addDropdown(cd,"burstDirection","爆发栏展开方向",true)
     addSlider(cd,"stingSize","钉刺图标大小",16,128,"%d px",true)
     addSlider(cd,"trueshotSize","强击光环图标大小",16,128,"%d px",true)
-    addSlider(cd,"hawkWidth","雄鹰计时条宽度",80,320,"%d px",true)
-    addSlider(cd,"hawkHeight","雄鹰计时条高度",10,40,"%d px",true)
     addSlider(cd,"manaSize","补蓝图标大小",24,72,"%d px",true)
     addSlider(cd,"manaGap","补蓝图标与主图标间距",0,80,"%d px",true)
     addSlider(cd,"trackingSize","追踪图标大小",16,64,"%d px",true)
     addDropdown(cd,"trackingSide","追踪图标位置",true)
+    addNote(cd,"雄鹰和自动射击计时条的长度、粗细、文字大小在「提醒」页调整。")
 end
 
 local function buildAbout(pg)
@@ -450,10 +464,10 @@ local function buildAbout(pg)
     cd=pg.section("已知局限")
     addNote(cd,"印记：副本内无法区分目标，切回原目标也不提醒。被标记的目标提前死亡后，本场战斗中其余目标在施放印记后 2 分钟内仍不提醒。")
     addNote(cd,"公共冷却或读条期间图标保持不变。可以出手而尚未施放时，只有优先级更高的技能结束冷却才会替换它。")
-    addNote(cd,"本次对目标数量自动估算、主图标公共冷却显示和毒蛇钉刺补放规则的调整，以及「没弹药」和「射击不可用」两种文字提示、特效法力药水提醒和生存专精尚未在游戏内实测。")
+    addNote(cd,"自动射击计时条，对目标数量自动估算、主图标公共冷却显示和毒蛇钉刺补放规则的调整，以及「没弹药」和「射击不可用」两种文字提示、特效法力药水提醒和生存专精尚未在游戏内实测。")
 
     cd=pg.section()
-    addToggle(cd,"probe","记录数据可读性、主图标变化、出手顺序、雄鹰栏位变化和目标分类，不保存名字")
+    addToggle(cd,"probe","记录数据可读性、主图标变化、出手顺序、自动射击间隔、雄鹰栏位变化和目标分类，不保存名字")
 
     cd=pg.section()
     local row=cd.row(44)

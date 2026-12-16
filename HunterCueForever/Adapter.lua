@@ -1275,6 +1275,7 @@ local function Event(_,event,...)
         if ns.InitSting then ns.InitSting() end
         if ns.InitTrueshot then pcall(ns.InitTrueshot) end
         if ns.InitHawkBars then pcall(ns.InitHawkBars) end
+        if ns.InitSwingBar then pcall(ns.InitSwingBar) end
         if ns.InitOptions then ns.InitOptions() end
         return
     end

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "2.0.2"
+ns.version = "2.1.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -37,20 +37,22 @@ ns.defaults = {aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirs
     markReminder="priority",markInCombat=true,markOnce=true,markLead=5,markGlow=true,cueLabels=true,
     stingEnabled=true,stingIdle=false,stingX=140,stingY=-100,stingSize=44,
     trueshotReminder=true,trueshotX=210,trueshotY=-100,trueshotSize=44,
-    hawkBars=true,hawkX=36,hawkY=-190,hawkWidth=160,hawkHeight=18,
+    hawkBars=true,hawkX=36,hawkY=-190,hawkWidth=160,hawkHeight=18,hawkFont=12,
+    swingBar=true,swingText=true,swingStill=true,swingX=36,swingY=-235,swingWidth=200,swingHeight=7,swingFont=12,
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}
 ns.optionBounds={mainSize={24,160},burstSize={12,96},burstSpacing={0,40},rowGap={0,80},x={-4000,4000},y={-4000,4000}}
 ns.optionBounds.stingX={-4000,4000};ns.optionBounds.stingY={-4000,4000};ns.optionBounds.stingSize={16,128}
 ns.optionBounds.trueshotX={-4000,4000};ns.optionBounds.trueshotY={-4000,4000};ns.optionBounds.trueshotSize={16,128}
-ns.optionBounds.hawkX={-4000,4000};ns.optionBounds.hawkY={-4000,4000};ns.optionBounds.hawkWidth={80,320};ns.optionBounds.hawkHeight={10,40}
+ns.optionBounds.hawkX={-4000,4000};ns.optionBounds.hawkY={-4000,4000};ns.optionBounds.hawkWidth={80,400};ns.optionBounds.hawkHeight={3,40};ns.optionBounds.hawkFont={8,24}
+ns.optionBounds.swingX={-4000,4000};ns.optionBounds.swingY={-4000,4000};ns.optionBounds.swingWidth={80,400};ns.optionBounds.swingHeight={3,40};ns.optionBounds.swingFont={8,24}
 ns.optionBounds.stingRefreshTime={1,60};ns.optionBounds.stingOpeningHealth={1,10000000}
 ns.optionBounds.burstX={-4000,4000};ns.optionBounds.burstY={-4000,4000}
 ns.optionBounds.manaSize={24,72};ns.optionBounds.manaGap={0,80};ns.optionBounds.runeHealth={70,100}
 ns.optionBounds.markLead={0,15}
 ns.optionBounds.trackingSize={16,64}
 ns.optionBounds.previewFontSize={10,48}
-ns.layoutKeys={"manaSize","manaGap","x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide","trueshotX","trueshotY","trueshotSize","hawkX","hawkY","hawkWidth","hawkHeight"}
-ns.positionKeys={x=true,y=true,stingX=true,stingY=true,trueshotX=true,trueshotY=true,hawkX=true,hawkY=true,burstX=true,burstY=true}
+ns.layoutKeys={"manaSize","manaGap","x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide","trueshotX","trueshotY","trueshotSize","hawkX","hawkY","hawkWidth","hawkHeight","hawkFont","swingX","swingY","swingWidth","swingHeight","swingFont"}
+ns.positionKeys={x=true,y=true,stingX=true,stingY=true,trueshotX=true,trueshotY=true,hawkX=true,hawkY=true,swingX=true,swingY=true,burstX=true,burstY=true}
 for i,key in ipairs(ns.reminderOrder) do
     for _,axis in ipairs({"X","Y"}) do
         local field=key..axis
@@ -103,12 +105,18 @@ function ns.Settings(raw)
         out[k]=math.max(bounds[1],math.min(bounds[2],out[k]))
         if not ns.positionKeys[k] then out[k]=math.floor(out[k]+0.5) end
     end
+    -- Before 2.1.0 the text size of the Hawk bars followed their height.
+    if type(raw.hawkFont)~="number" and type(raw.hawkHeight)=="number" then
+        out.hawkFont=math.max(8,math.min(20,math.floor(out.hawkHeight*0.65+0.5)))
+    end
     out.layoutVersion=2
     if raw.displayVersion~=2 and out.visibility=="always" then out.visibility="target" end
     out.displayVersion=2
     if out.visibility~="always" and out.visibility~="target" and out.visibility~="combat" then out.visibility="target" end
     return out
 end
+-- Timer bars: the text goes inside a bar that is tall enough for it, else below.
+function ns.BarTextInside(height,font) return height>=font+2 end
 -- x/y locate the main icon centre, not the bounding box centre.
 function ns.IconLayout(db,count)
     count=count or 0

@@ -27,23 +27,33 @@ for i = 1, COUNT do
     local back = bar:CreateTexture(nil, "BACKGROUND")
     back:SetAllPoints(bar);back:SetColorTexture(0, 0, 0, 0.6)
     local name = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    name:SetPoint("LEFT", bar, "LEFT", 4, 0);name:SetTextColor(1, 1, 1);name:SetText("鹰 " .. i)
+    name:SetTextColor(1, 1, 1);name:SetText("鹰 " .. i)
     local time = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    time:SetPoint("RIGHT", bar, "RIGHT", -4, 0);time:SetTextColor(1, 1, 1)
+    time:SetTextColor(1, 1, 1)
     bar:Hide()
     rows[i] = {bar = bar, name = name, time = time}
 end
 
 local function Geometry()
-    local w, h = ns.db.hawkWidth, ns.db.hawkHeight
-    root:SetSize(w, COUNT * h + (COUNT - 1) * GAP)
+    local w, h, font = ns.db.hawkWidth, ns.db.hawkHeight, ns.db.hawkFont
+    local inside = ns.BarTextInside(h, font)
+    local each = inside and h or h + font + 3
+    root:SetSize(w, COUNT * each + (COUNT - 1) * GAP)
     for i, row in ipairs(rows) do
         row.bar:SetSize(w, h);row.bar:ClearAllPoints()
-        row.bar:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -(i - 1) * (h + GAP))
+        row.bar:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -(i - 1) * (each + GAP))
         for _, text in ipairs({row.name, row.time}) do
             local path, _, flags = text:GetFont()
-            if path then text:SetFont(path, math.max(8, math.min(20, math.floor(h * 0.65 + 0.5))), flags) end
+            if path then text:SetFont(path, font, flags) end
+            text:ClearAllPoints()
         end
+        if inside then
+            row.name:SetPoint("LEFT", row.bar, "LEFT", 4, 0);row.time:SetPoint("RIGHT", row.bar, "RIGHT", -4, 0)
+        else
+            row.name:SetPoint("TOPLEFT", row.bar, "BOTTOMLEFT", 0, -2);row.time:SetPoint("TOPRIGHT", row.bar, "BOTTOMRIGHT", 0, -2)
+        end
+        -- Too narrow for both: the time stays, the colour tells the Hawks apart.
+        row.name:SetShown(w >= font * 5.5 + 12)
     end
     local mx = math.max(0, (UIParent:GetWidth() - w) / 2)
     local my = math.max(0, (UIParent:GetHeight() - root:GetHeight()) / 2)
