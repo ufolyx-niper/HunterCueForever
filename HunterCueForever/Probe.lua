@@ -102,6 +102,8 @@ function ns.ProbeTick(s)
     Simple("classification","string",UnitClassification,"target")
     Simple("healthMax","number",UnitHealthMax,"target")
     Simple("level","number",UnitLevel,"target")
+    Simple("ammoID","number",GetInventoryItemID,"player",0)
+    Simple("ammoCount","number",GetInventoryItemCount,"player",0)
     if ns.known and ns.known.sniper then Simple("baseCooldown","number",GetSpellBaseCooldown,ns.known.sniper) end
     Count(scene,"talent",ns.clockTalent~=nil and "ok" or "none")
     if ns.StingProbeState then
@@ -236,7 +238,7 @@ function ns.TraceIcon(s,out)
     local mask=(out.mask or "-")..(out.maskDuration and "+" or "")
     if mask~=trace.mask then
         trace.mask=mask;trace.maskLines=(trace.maskLines or 0)+1
-        if trace.maskLines<=60 then Line(now,"mask",mask,s.gcd==true and "gcd" or "free",s.gcdClock and "clock" or "read",type(s.gcdRemaining)=="number" and string.format("%.2f",s.gcdRemaining) or "-") end
+        if trace.maskLines<=300 then Line(now,"mask",mask,s.gcd==true and "gcd" or "free",s.gcdClock and "clock" or "read",type(s.gcdRemaining)=="number" and string.format("%.2f",s.gcdRemaining) or "-") end
     end
     local shown=(out.key or out.text or "none").."|"..(out.key and (out.grey and "grey" or "colour") or "-")
     if shown~=trace.shown then

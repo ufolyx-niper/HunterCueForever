@@ -98,8 +98,23 @@ local function Horizon(s)
     end
     return T,mask,start,duration
 end
+-- Free to act, yet the game calls every learned shot unusable, and not for
+-- lack of mana: usually an empty quiver. One unclear answer and nothing is said.
+local SHOTS={arcane=true,aimed=true,multi=true,sniper=true,volley=true}
+local function ShotsBlocked(s)
+    local any=false
+    for k,p in pairs(s.spells) do
+        if SHOTS[k] then
+            if p.usable~=false or p.oom~=false then return false end
+            any=true
+        end
+    end
+    return any
+end
 function ns.Rotate(s,memo)
     local m=memo or state
+    -- Kept only by the last lines of this function: any other outcome restarts it.
+    local blockedSince=m.blockedSince;m.blockedSince=nil
     m.usable=m.usable or {}
     if s.target~=true or s.scanBlocked then m.pin=nil;m.grey=nil;m.last=nil;return Hidden() end
     local now=s.now or 0
@@ -110,7 +125,7 @@ function ns.Rotate(s,memo)
     -- shown during the cast stays when it lands.
     local base=table.concat({s.generation or 0,s.spec or "",tostring(s.mmSniper),tostring(s.aoeVolley),s.targetsManual or 0},"|")
     local act=(s.actionSerial or 0).."|"..(s.casting and tostring(s.castID or s.castStartedAt) or "")
-    if m.base~=base then m.base=base;m.pin=nil;m.hold=nil end
+    if m.base~=base then m.base=base;m.pin=nil;m.hold=nil;blockedSince=nil end
     if m.act~=act then
         local pin=m.pin
         if pin and pin.castKey and not s.casting and s.actionSerial==pin.serial then
@@ -234,6 +249,11 @@ function ns.Rotate(s,memo)
     for _,k in ipairs(order) do
         local p=s.spells[k]
         if p and p.oom==true and Cadence(s,k) then return Hidden("法力不足") end
+    end
+    if T<=0 and s.gcdKnown and not s.gcd and not s.casting and not syncing and ShotsBlocked(s) then
+        if not blockedSince or blockedSince>now then blockedSince=now end
+        m.blockedSince=blockedSince
+        if now-blockedSince>=0.5 then return Hidden(s.noAmmo==true and "没弹药" or "射击不可用") end
     end
     return Hidden()
 end

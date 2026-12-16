@@ -946,6 +946,11 @@ function ns.Snapshot(observeSting)
     local dead=Call(UnitIsDeadOrGhost,"player")
     local feigning=Call(UnitIsFeignDeath,"player")
     s.playerAlive=dead==false and feigning~=true
+    -- Ammunition slot. An empty slot reads as "no item" (its count then reads
+    -- 1), so an ID must have been seen before that is taken as "ran out".
+    local ammoID,ammoRead=Call(GetInventoryItemID,"player",0)
+    if type(ammoID)=="number" then ns.ammoSeen=true;s.noAmmo=Call(GetInventoryItemCount,"player",0)==0
+    elseif ammoRead and ammoID==nil then s.noAmmo=ns.ammoSeen==true end
     -- PLAYER_DEAD is authoritative. A snapshot cannot distinguish Feign Death
     -- when the dedicated predicate is missing or protected, so retain history.
     if dead==true and feigning==false then ns.ResetHawks(0);s.hawks={};s.hawkPhase=0 end

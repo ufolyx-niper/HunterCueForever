@@ -75,6 +75,7 @@ local MIN_HITS = 3
 local MIN_LOSS = 0.05
 local MAX_IDLE = 5
 local OPENING_TIME = 6
+local BOSS_FLOOR = 0.05
 local BAND_COUNT = 40
 local EPSILON = 0.0000001
 
@@ -353,7 +354,14 @@ local function OpeningThreshold(now)
         local fighting = UnitAffectingCombat("target")
         if not IsSecret(fighting) and fighting == true then openingEndsAt = now + OPENING_TIME end
     end
-    if not ns.db.stingOpening or (openingEndsAt and now >= openingEndsAt) then return nil end
+    if not ns.db.stingOpening then return nil end
+    -- Field 2026-12-15 (Onyxia): back on the boss after an add, its health
+    -- sample started over and fell too slowly to judge; Sting stayed off for
+    -- 15 s. A raid boss is worth a Sting for as long as nothing says otherwise.
+    local late = openingEndsAt and now >= openingEndsAt
+    local okKind, kind = pcall(UnitClassification, "target")
+    if not okKind or IsSecret(kind) then kind = nil end
+    if late and kind ~= "worldboss" then return nil end
 
     local ok, maximum = pcall(UnitHealthMax, "target")
     if ok and not IsSecret(maximum) and type(maximum) == "number" then
@@ -362,17 +370,16 @@ local function OpeningThreshold(now)
     local openingHealth = ns.db.stingOpeningHealth
     if targetMaxHealth and targetMaxHealth >= openingHealth then
         -- Put the float boundary between the two adjacent whole HP values.
-        return (openingHealth - 0.5) / targetMaxHealth
+        local share = (openingHealth - 0.5) / targetMaxHealth
+        return late and math.max(share, BOSS_FLOOR) or share
     end
     -- Field 2026-12-14: the target's maximum health is protected in combat,
     -- in dungeons and outdoors alike, so the health floor can never be
     -- checked there. Its classification is readable: an elite or boss is
     -- taken as worth an opening sting; an ordinary creature is not guessed.
     if not targetMaxHealth then
-        local okKind, kind = pcall(UnitClassification, "target")
-        if okKind and not IsSecret(kind) and (kind == "elite" or kind == "rareelite" or kind == "worldboss") then
-            return EPSILON
-        end
+        if late then return BOSS_FLOOR end
+        if kind == "elite" or kind == "rareelite" or kind == "worldboss" then return EPSILON end
     end
 end
 
@@ -525,6 +532,7 @@ local function Event(_, event, unit, action)
     if not sampleTime or now - lastHit >= MAX_IDLE then
         ResetSample()
         if not pcall(StartSample, now) then ResetSample() end
+        UpdateEstimate(now) -- Restores the boss reminder in the same frame.
     else
         hits, lastHit = hits + 1, now
     end
