@@ -213,8 +213,8 @@ function ns.TraceIcon(s,out)
     local moving=s.moving==true
     if moving~=trace.moving then trace.moving=moving;Line(now,moving and "move" or "stop") end
     local status=ns.targetStatus or {}
-    local targets=(s.targets or "?").."|"..(status.code or "-")
-    if targets~=trace.targets then trace.targets=targets;Line(now,"targets",targets,status.count or "-") end
+    local targets=(s.targets or "?").."|"..(status.code or "-").."|"..(status.count or "-")
+    if targets~=trace.targets then trace.targets=targets;Line(now,"targets",targets) end
     -- The game's "cooling down" flags for the global cooldown and for Arcane
     -- Shot, as they flip: shows whether the spell flag is also set by the
     -- global cooldown alone.

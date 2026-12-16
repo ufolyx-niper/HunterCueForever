@@ -73,16 +73,20 @@ function ns.ClockOtherDue(now)
 end
 -- flags: spell key -> the game's readable "cooling down" flag. A global
 -- cooldown flags every spell at once, so one spell that is readably free rules
--- it out. One use per cast, and no contradiction on record is forgotten.
+-- it out. One use per cast. The contradiction goes on record here, because the
+-- new global cooldown hides it from ClockContradict: a flag that never clears
+-- is explained away for two casts in a row, not for ever.
 function ns.ClockOtherJudge(now,flags)
     local at,seen=c.other,false
     for key,active in pairs(flags) do
         if active==false then return false end
         local left,known=ns.ClockLeft(key,now)
         local since=c.contra and c.contra[key]
-        if active==true and known and left<=0 and not (since and since<at-GCD-0.3) then seen=true end
+        if active==true and known and left<=0 and not (since and since<at-GCD-0.3) then seen=seen or {};seen[key]=true end
     end
     if not seen then return false end
+    c.contra=c.contra or {}
+    for key in pairs(seen) do c.contra[key]=c.contra[key] or at end
     c.other=nil;c.gcdStart=at;c.gcdEnd=at+GCD;c.otherStart=at
     return true
 end
