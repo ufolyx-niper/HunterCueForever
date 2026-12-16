@@ -461,7 +461,10 @@ function ns.Succeeded(unit,guid,id)
     unit=ns.Clean(unit);guid=ns.Clean(guid);id=ns.Clean(id)
     if unit~="player" or type(id)~="number" then return end
     local key=ns.byID[id]
-    if not key then if ns.TraceEvent then pcall(ns.TraceEvent,"other",id,Now()) end;return end
+    if not key then
+        ns.ClockOther(Now())
+        if ns.TraceEvent then pcall(ns.TraceEvent,"other",id,Now()) end;return
+    end
     local now=Now()
     if key~="auto" and type(guid)=="string" then
         if ns.seenSuccess[guid] and now-ns.seenSuccess[guid]<=10 then return end
@@ -604,7 +607,7 @@ local function PlateUnit(plate)
     end
 end
 local function TargetScan(probes,checkIsolation)
-    local result={count=0,unknown=0,calls=0,reason="未确认当前目标的姓名板"}
+    local result={count=0,unknown=0,calls=0,code="plate",reason="未确认当前目标的姓名板"}
     local plates=Call(C_NamePlate and C_NamePlate.GetNamePlates)
     if type(plates)~="table" then result.reason="姓名板列表不可读";return result end
     local size=Num(Call(function() return #plates end))
@@ -704,14 +707,14 @@ local function TargetScan(probes,checkIsolation)
         end
         return false
     end
-    if Eligible(anchor)~=true then result.reason="当前目标范围或交战状态未确认";return result end
+    if Eligible(anchor)~=true then result.code="range";result.reason="当前目标范围或交战状态未确认";return result end
     local a=Threat(anchor,own)
     if a~=true then
         local other=Threat(anchor,team)
         a=other==true or ((a==nil or other==nil) and Victim(anchor))
     end
-    if a~=true then result.reason="未确认当前目标与本队交战";return result end
-    result.count=1;result.valid=true;result.reason="已确认交战目标（估算）"
+    if a~=true then result.code="threat";result.reason="未确认当前目标与本队交战";return result end
+    result.count=1;result.valid=true;result.code="ok";result.reason="已确认交战目标（估算）"
     local pending={}
     -- First cover all player/pet engagements, so foreign raid combat cannot
     -- consume the full budget before our own pack is considered.
@@ -749,7 +752,7 @@ end
 function ns.EffectiveTargets(s)
     local mode=ns.db.targets
     if mode~=0 then
-        ns.targetStatus={count=mode,effective=mode,reason="手动"};return mode
+        ns.targetStatus={count=mode,effective=mode,code="manual",reason="手动"};return mode
     end
     local T=ns.TargetEstimator
     if not T then ns.targetStatus={count=0,effective=1,reason="请完全退出并重启游戏，加载自动目标模块"};return 1 end
@@ -757,10 +760,14 @@ function ns.EffectiveTargets(s)
     if not s.inCombat or not s.playerAlive then ns.ResetTargets() end
     if not s.inCombat or not s.target or s.targetInCombat~=true or s.scanBlocked or (s.ranged~=true and s.melee~=true) then
         ns.targetScan=nil
-        T.Suspend(ns.targetEstimate,s.now)
+        local kept=T.Suspend(ns.targetEstimate,s.now)
+        -- A live target that is readably not fighting is not part of the pack.
+        local code=not s.inCombat and "idle" or s.scanBlocked and "scan" or not s.target and "notarget"
+            or s.targetInCombat==false and "unengaged" or s.targetInCombat~=true and "combat" or "range"
+        if code=="idle" or code=="scan" or code=="unengaged" then kept=1 end
         local reason=not s.target and (s.targetReason or "目标无效") or not s.inCombat and "玩家未进入战斗"
             or s.targetInCombat~=true and "目标交战未确认" or s.scanBlocked and "技能扫描中" or "目标射程未确认"
-        ns.targetStatus={count=0,effective=1,reason=reason.."，回退单体"};return 1
+        ns.targetStatus={count=0,effective=kept,code=code,reason=reason..(kept>1 and "，暂时保留上次数量" or "，回退单体")};return kept
     end
     local probes={};local ranged=ns.known.arcane or ns.known.auto
     if ranged then probes[#probes+1]=ranged end
@@ -772,7 +779,11 @@ function ns.EffectiveTargets(s)
         if c.valid then
             c.effective,c.targetIsolated=T.Observe(ns.targetEstimate,s.now,c.count,c.isolated)
             if c.effective<T.Category(c.count) then c.reason="等待连续确认" end
-        else ns.targetEstimate=T.New();c.effective=1 end
+        end
+    end
+    if not c.valid then
+        -- Asked on every refresh, not only on a new scan: the time limit is exact.
+        c.effective=T.Suspend(ns.targetEstimate,s.now)
     end
     s.targetIsolated=c.targetIsolated==true
     ns.targetStatus=c
@@ -997,6 +1008,15 @@ function ns.Snapshot(observeSting)
     end
     if gcd.active==nil and gcd.enabled~=false then
         -- The shared cooldown is not readable on this client: time it ourselves.
+        local due,running=ns.ClockOtherDue(now),ns.ClockOtherRunning(now)
+        if due or running then
+            local flags={}
+            for _,key in ipairs(ns.futureKeys) do
+                if ns.known[key] then flags[key]=Cooldown(ns.known[key]).active end
+            end
+            if due then ns.ClockOtherJudge(now,flags)
+            else for _,active in pairs(flags) do if active==false then ns.ClockOtherOver(now);break end end end
+        end
         local left,started=ns.ClockGCD(now)
         gcd.clock=true;gcd.active=left>0;gcd.remaining=left>0 and left or nil;gcd.start=started
     end
@@ -1291,7 +1311,6 @@ local function Event(_,event,...)
     if event=="GROUP_ROSTER_UPDATE" or event=="UNIT_PET" then ns.ResetTargets(false);return end
     if event=="PLAYER_TARGET_CHANGED" then
         ns.ResetTargets(false)
-        if ns.targetEstimate and ns.TargetEstimator then ns.TargetEstimator.CancelUpgrade(ns.targetEstimate) end
     elseif event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_REGEN_DISABLED" then ns.ResetTargets() end
     if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" then ns.enteringCombat=nil end
     -- The fight is over: the next pull gets its own Mark reminder. Field

@@ -57,6 +57,41 @@ function ns.ClockAgree(key)
     c.contra[key]=nil
     if not next(c.contra) then c.contraGCD=nil end
 end
+-- A spell this addon does not time (an aspect, Wing Clip) went off. Whether it
+-- started a global cooldown is decided a moment later, from the game's flags.
+-- Field 2026-12-16: pressed as another global cooldown ended, its own was not
+-- seen, and Hawk was drawn grey for up to a second.
+function ns.ClockOther(now)
+    if c.other and now-c.other<=0.6 then return end
+    c.other=nil
+    if c.gcdEnd-now<=0.35 then c.other=now end
+end
+function ns.ClockOtherDue(now)
+    local at=c.other
+    if at and (now<at or now-at>0.6) then c.other=nil;return false end
+    return at~=nil and now>=at+0.1 and now>=c.gcdEnd+0.15
+end
+-- flags: spell key -> the game's readable "cooling down" flag. A global
+-- cooldown flags every spell at once, so one spell that is readably free rules
+-- it out. One use per cast, and no contradiction on record is forgotten.
+function ns.ClockOtherJudge(now,flags)
+    local at,seen=c.other,false
+    for key,active in pairs(flags) do
+        if active==false then return false end
+        local left,known=ns.ClockLeft(key,now)
+        local since=c.contra and c.contra[key]
+        if active==true and known and left<=0 and not (since and since<at-GCD-0.3) then seen=true end
+    end
+    if not seen then return false end
+    c.other=nil;c.gcdStart=at;c.gcdEnd=at+GCD;c.otherStart=at
+    return true
+end
+-- A spell reads as free: a global cooldown inferred above is over.
+function ns.ClockOtherOver(now)
+    if c.otherStart and c.otherStart==c.gcdStart and c.gcdEnd>now then c.gcdEnd=now end
+    c.otherStart=nil
+end
+function ns.ClockOtherRunning(now) return c.otherStart~=nil and c.otherStart==c.gcdStart and c.gcdEnd>now end
 function ns.ClockGCD(now)
     local left=c.gcdEnd-now
     if left>0 then return left,c.gcdStart end

@@ -361,7 +361,13 @@ local function OpeningThreshold(now)
     local late = openingEndsAt and now >= openingEndsAt
     local okKind, kind = pcall(UnitClassification, "target")
     if not okKind or IsSecret(kind) then kind = nil end
-    if late and kind ~= "worldboss" then return nil end
+    if late and kind ~= "worldboss" then
+        -- Field 2026-12-16: bosses of the ten-player raid read as plain elites
+        -- of level -1 (the skull), not as "worldboss".
+        if kind ~= "elite" and kind ~= "rareelite" then return nil end
+        local okLevel, level = pcall(UnitLevel, "target")
+        if not okLevel or IsSecret(level) or level ~= -1 then return nil end
+    end
 
     local ok, maximum = pcall(UnitHealthMax, "target")
     if ok and not IsSecret(maximum) and type(maximum) == "number" then
