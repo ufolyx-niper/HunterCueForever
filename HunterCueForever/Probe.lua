@@ -9,9 +9,9 @@ local labels={aurasSecretFlag="减益整体受保护",auraFirstId="目标首个�
     ownRemaining="奥术射击自身冷却剩余",usable="奥术射击可用性",moving="自身移动速度",
     cdActive="奥术射击冷却标记",oom="奥术射击蓝量是否足够",range="奥术射击射程",playerMoving="自身是否移动",
     classification="目标分类",healthMax="目标最大生命",level="目标等级",baseCooldown="狙击基础冷却",talent="奥术射击冷却天赋",
-    stingBox="钉刺容器宽度",markBox="印记验证容器宽度"}
+    stingBox="钉刺容器宽度",markBox="印记验证容器宽度",ammoID="弹药栏物品",ammoCount="弹药数量"}
 local order={"aurasSecretFlag","auraFirstId","targetGUID","gcdActive","gcdDuration","ownZero","ownRemaining","usable","moving",
-    "cdActive","oom","range","playerMoving","classification","healthMax","level","baseCooldown","talent","stingBox","markBox"}
+    "cdActive","oom","range","playerMoving","classification","healthMax","level","baseCooldown","talent","stingBox","markBox","ammoID","ammoCount"}
 local scenes={world="野外",party="五人副本",raid="团本",boss="团本首领战"}
 local sceneOrder={"world","party","raid","boss"}
 -- "missing": the interface does not exist. "secret": protected value.
