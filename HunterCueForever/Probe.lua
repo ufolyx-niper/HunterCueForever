@@ -199,7 +199,7 @@ function ns.TraceIcon(s,out)
     if combat~=trace.combat then
         trace.combat=combat
         Line(now,combat and "combat" or "leave",s.spec or "?")
-        trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.hawk=nil;trace.mask=nil;trace.maskLines=0
+        trace.distance=nil;trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.hawk=nil;trace.mask=nil;trace.maskLines=0
         if combat then
             -- What the clock is working with in this fight.
             local function D(key) local d=ns.ClockDuration and ns.ClockDuration(key,key);return d and string.format("%.2f",d) or "?" end
@@ -208,6 +208,11 @@ function ns.TraceIcon(s,out)
         end
     end
     if not combat then return end
+    local distance=ns.shownDistance or "-"
+    if distance~=trace.distance then
+        if trace.distance or distance~="-" then Line(now,"distance",distance) end
+        trace.distance=distance
+    end
     local casting=s.casting and (s.castKey or "other") or nil
     if casting~=trace.casting then trace.casting=casting;Line(now,casting and "bar" or "barend",casting or "") end
     local moving=s.moving==true

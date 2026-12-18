@@ -11,30 +11,48 @@ function HunterCueForever_ToggleSingle()
     print("|cff75c9ffHunterCue|r "..(ns.singleLock and "已锁定单体" or "已恢复原目标模式"))
 end
 
--- Only a known, zero-minimum hostile spell can rule out the ranged dead zone.
+-- This signal is independent of the next action, even during a cast or GCD.
 function ns.DistanceHint(s)
-    if not s.target or not s.playerAlive or s.scanBlocked or s.ranged~=false then return end
-    if s.melee==true then return "后退" end
-    local mark=s.spells and s.spells.mark
-    if mark and mark.range==false and mark.wideProbe and s.melee==false then return "靠近" end
+    if not s.target or not s.playerAlive or s.scanBlocked then return end
+    local spells=s.spells or {}
+    local arc,auto=spells.arcane,spells.auto
+    -- A single explicit failure still merits an alert if the other
+    -- probe is unavailable. Never derive a direction from conflicting reads.
+    if s.ranged~=false then
+        if s.ranged~=nil or not ((arc and arc.range==false) or (auto and auto.range==false)) then return end
+        if (arc and arc.range==true) or (auto and auto.range==true) then return "调距离" end
+    end
+    local mark=spells.mark
+    local far=s.longShot==true or (mark and mark.range==false and mark.wideProbe)
+    if s.melee==true then return far and "调距离" or "后退" end
+    if s.longShot==true or (far and s.melee==false) then return "靠近" end
     return "调距离"
 end
 
-local since,generation
-function ns.DistanceWarning(s,out,visible)
-    local hint
-    if visible and ns.db.rangeAlert and s.now then
-        local key=out.key
-        if not key or ((key=="arcane" or key=="aimed" or key=="sniper" or key=="multi")
-            and s.spells[key] and s.spells[key].range==false) then
-            hint=ns.DistanceHint(s)
-        end
+local since,generation,lastBad,pulseAt,sounded,combatSince
+function ns.DistanceWarning(s,visible)
+    local now=s.now
+    if not visible or not ns.db.rangeAlert or not now or not s.target or not s.playerAlive
+        or s.scanBlocked or generation~=s.generation or (lastBad and now<lastBad) then
+        since,lastBad,pulseAt,sounded,combatSince=nil,nil,nil,nil,nil
+        generation=s.generation
     end
-    if not hint or generation~=s.generation or (since and s.now<since) then since=nil end
-    generation=s.generation
-    if not hint then return end
-    since=since or s.now
-    if s.now-since>=.15 then return hint end
+    if not visible or not ns.db.rangeAlert or not now then return end
+    local hint=ns.DistanceHint(s)
+    if not hint then since=nil;combatSince=nil;return end
+    if not since and lastBad and now-lastBad>.4 then pulseAt=nil;sounded=nil end
+    lastBad=now
+    since=since or now
+    if not s.inCombat then sounded=nil end
+    if s.inCombat and ns.db.rangeSound then combatSince=combatSince or now else combatSince=nil end
+    if now-since<.15 then return end
+    pulseAt=pulseAt or now
+    if combatSince and not sounded and now-combatSince>=1 then
+        sounded=true
+        pcall(PlaySound,8959,"SFX")
+    end
+    local age=now-pulseAt
+    return hint,age<.16 or (age>=.32 and age<.48)
 end
 
 -- Raid preparation is local chat only. Never infer absence from an incomplete scan.

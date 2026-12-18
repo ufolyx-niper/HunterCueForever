@@ -123,26 +123,33 @@ local function Render()
     if ns.UpdateHawkBars then ns.UpdateHawkBars() end
     if ns.RefreshSwingBar then ns.RefreshSwingBar() end
     local preview=ns.preview==true
-    if ns.RefreshMana then ns.RefreshMana() end
     local visible=ns.ShouldShow(ns.db,lastState,preview) and (not renderFault or preview)
     root:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
     root:SetShown(visible)
     group:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
     group:SetShown(visible and #slots>0);group:EnableMouse(preview)
     root:EnableMouse(preview)
-    local warning=ns.DistanceWarning(lastState,lastOutput,visible and not preview)
+    local warning,bright=ns.DistanceWarning(lastState,visible and not preview)
+    ns.shownDistance=warning
+    if ns.RefreshMana then ns.RefreshMana() end
     local key=preview and "arcane" or lastOutput.key
-    if warning then key=nil end
+    if key=="mark" or key=="sting" or key=="auto" then key=nil end
+    -- A pinned shot can go out of range during a GCD. Suppress only that
+    -- stale image, never a valid Hawk or Sniper Shot.
+    local offered=key and lastState.spells and lastState.spells[key]
+    if warning and offered and offered.range==false and not ns.selfSpell[key] and key~="volley" then key=nil end
     ns.rangeShade:SetShown(warning~=nil)
     ns.rangeText:SetShown(warning~=nil)
-    ns.singleBadge:SetShown(visible and ns.singleLock==true and not warning and not preview)
+    ns.rangeFill:SetShown(warning~=nil and not key)
+    for _,edge in ipairs(ns.rangeEdges) do
+        edge:SetShown(warning~=nil)
+        if warning then edge:SetColorTexture(1,bright and .76 or .06,bright and .36 or .03,1) end
+    end
+    ns.singleBadge:SetShown(visible and ns.singleLock==true and key~=nil and not preview)
     if warning then
-        local font=math.floor(ns.db.mainSize*(warning=="调距离" and .28 or .39))
-        local path,old=ns.rangeText:GetFont()
-        if path and old~=font then ns.rangeText:SetFont(path,font,"OUTLINE") end
+        ns.rangeShade:SetColorTexture(bright and 1 or .72,.02,.02,1)
         ns.rangeText:SetText(warning)
     end
-    if key=="mark" or key=="sting" or key=="auto" then key=nil end
     mainButton:SetShown(visible and key~=nil);mainButton:EnableMouse(visible and key~=nil and not preview and not lastState.inCombat)
     -- Colour: press this next. Grey: nothing is ready by then, this is the soonest.
     local grey=not preview and lastOutput.grey==true
@@ -217,11 +224,38 @@ function ns.ApplyUI()
     if not ns.dragging then root:SetScale(fit);root:ClearAllPoints();root:SetPoint("CENTER",UIParent,"CENTER",ax,ay) end
     mainButton:SetSize(ns.db.mainSize,ns.db.mainSize);mainButton:ClearAllPoints()
     mainButton:SetPoint("TOPLEFT",root,"TOPLEFT",layout.mainX,0)
+    -- Reserve the mana slot above the band; at the top edge avoid the burst row.
+    local size=ns.db.mainSize
+    local font=math.max(13,math.min(34,math.floor(size*.36)))
+    local width,height=math.max(size+6,font*3+12),font+9
+    local shift=math.max(0,width/2-(UIParent:GetWidth()/2+x)/fit)
+        -math.max(0,width/2-(UIParent:GetWidth()/2-x)/fit)
+    ns.rangeShade:SetSize(width,height);ns.rangeShade:ClearAllPoints()
+    local path=ns.rangeText:GetFont()
+    if path then ns.rangeText:SetFont(path,font,"OUTLINE") end
+    for j,edge in ipairs(ns.rangeEdges) do
+        if j<=2 then edge:SetSize(size+6,3) else edge:SetSize(3,size) end
+    end
     local side=ns.db.trackingSide
     local reach=(ns.db.mainSize/2+4+ns.db.trackingSize)*fit
     local halfWidth=UIParent:GetWidth()/2
     if side=="right" and x+reach>halfWidth then side="left"
     elseif side=="left" and x-reach < -halfWidth then side="right" end
+    local space=UIParent:GetHeight()/2-y-size*fit/2
+    local gap=math.max(ns.db.manaGap,(height+7)*fit)
+    local need=(ns.db.manaPotion or ns.db.manaRune) and gap+ns.db.manaSize or (height+4)*fit
+    ns.rangeManaGap=nil
+    if space>=need then
+        ns.rangeShade:SetPoint("BOTTOM",mainButton,"TOP",shift,3)
+        ns.rangeManaGap=gap
+    else
+        local offset=6+ns.db.trackingSize
+        local left=side=="right"
+        if halfWidth+x<(size/2+width+6)*fit then left=false
+        elseif halfWidth-x<(size/2+width+6)*fit then left=true end
+        local pad=(left and side=="left" or not left and side=="right") and offset+4 or 6
+        ns.rangeShade:SetPoint(left and "RIGHT" or "LEFT",mainButton,left and "LEFT" or "RIGHT",left and -pad or pad,0)
+    end
     trackingIcon:SetSize(ns.db.trackingSize,ns.db.trackingSize);trackingIcon:ClearAllPoints()
     if side=="right" then trackingIcon:SetPoint("LEFT",mainButton,"RIGHT",4,0)
     else trackingIcon:SetPoint("RIGHT",mainButton,"LEFT",-4,0) end
@@ -318,9 +352,16 @@ function ns.CreateUI()
     captionLayer:SetFrameLevel(overlay:GetFrameLevel()+1)
     ns.actionLabel=Label(captionLayer,mainButton)
     ns.rangeShade=captionLayer:CreateTexture(nil,"BACKGROUND")
-    ns.rangeShade:SetAllPoints(captionLayer);ns.rangeShade:SetColorTexture(.78,.035,.025,.95)
+    ns.rangeFill=captionLayer:CreateTexture(nil,"BACKGROUND")
+    ns.rangeFill:SetAllPoints(captionLayer);ns.rangeFill:SetColorTexture(.64,.015,.015,.9)
+    ns.rangeEdges={}
+    for j,side in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
+        local edge=captionLayer:CreateTexture(nil,"ARTWORK")
+        edge:SetPoint(side,captionLayer,side,j==3 and -3 or j==4 and 3 or 0,j==1 and 3 or j==2 and -3 or 0)
+        ns.rangeEdges[j]=edge
+    end
     ns.rangeText=captionLayer:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
-    ns.rangeText:SetPoint("CENTER",captionLayer,"CENTER",0,0);ns.rangeText:SetTextColor(1,1,1)
+    ns.rangeText:SetPoint("CENTER",ns.rangeShade,"CENTER",0,0);ns.rangeText:SetTextColor(1,1,1)
     ns.singleBadge=captionLayer:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
     ns.singleBadge:SetPoint("TOPLEFT",captionLayer,"TOPLEFT",1,-1)
     ns.singleBadge:SetTextColor(.4,1,1);ns.singleBadge:SetText("单")
@@ -372,6 +413,7 @@ function ns.UpdateUI(s,out)
     Render()
 end
 function ns.ShowError()
+    ns.shownDistance=nil
     renderFault=true
     if ns.preview then Render();return end
     lastOutput={}

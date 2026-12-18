@@ -1056,6 +1056,14 @@ function ns.Snapshot(observeSting)
     end
     s.melee=ProbeRange(s.spells,{"raptor","mongoose","strider"})
     s.ranged=ProbeRange(s.spells,{"arcane","auto"})
+    -- Read the actual spell ranges, not the recommendation or its cooldown.
+    local arc,sni=s.spells.arcane,s.spells.sniper
+    if db.rangeAlert and s.target and s.spec=="mm" and arc and arc.range==false and sni and sni.range==true then
+        local a,b=SpellAPI("GetSpellInfo",arc.id),SpellAPI("GetSpellInfo",sni.id)
+        local amin,amax=Num(Field(a,"minRange")),Num(Field(a,"maxRange"))
+        local bmin,bmax=Num(Field(b,"minRange")),Num(Field(b,"maxRange"))
+        s.longShot=amin and amin>0 and bmin==amin and amax and amax>amin and bmax and bmax>amax or false
+    end
     s.targets=ns.EffectiveTargets(s)
     if s.melee==true then ns.meleeSince=ns.meleeSince or now;s.meleeDwell=now-ns.meleeSince
     else ns.meleeSince=nil end

@@ -77,10 +77,11 @@ end
 local function Layout(db,preview)
     local dy=ns.appliedY or db.y
     local below=dy+(db.mainSize/2+db.manaGap+db.manaSize)*(ns.appliedScale or 1)>UIParent:GetHeight()/2
-    if anchor.size~=db.manaSize or anchor.gap~=db.manaGap or anchor.below~=below then
-        anchor.size=db.manaSize;anchor.gap=db.manaGap;anchor.below=below
+    local gap=not preview and ns.shownDistance and ns.rangeManaGap or db.manaGap
+    if anchor.size~=db.manaSize or anchor.gap~=gap or anchor.below~=below then
+        anchor.size=db.manaSize;anchor.gap=gap;anchor.below=below
         anchor:SetSize(db.manaSize,db.manaSize);anchor:ClearAllPoints()
-        anchor:SetPoint(below and "TOP" or "BOTTOM",ns.mainButton,below and "BOTTOM" or "TOP",0,below and -db.manaGap or db.manaGap)
+        anchor:SetPoint(below and "TOP" or "BOTTOM",ns.mainButton,below and "BOTTOM" or "TOP",0,below and -gap or gap)
     end
     anchor:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
 end
