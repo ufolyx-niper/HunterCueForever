@@ -49,7 +49,7 @@ function M.Melee(st, now)
 end
 function M.On(st, now) if st.on ~= true then st.on = true;st.onAt = now;st.lastAt = now end end
 function M.Off(st) st.on = false;st.onAt = nil end
-function M.Move(st) st.moving = true end
+function M.Move(st,now) st.moving = true;st.moveAt=now end
 function M.Stop(st, now) if st.moving then st.moving = false;st.stopAt = now end end
 -- Drops what is over, so that a later step or stop cannot bring it back.
 function M.Tick(st, now, combat)
@@ -176,11 +176,18 @@ local function Paint(phase, fill, left, mark)
     if words ~= shownText then shownText = words;text:SetText(words) end
 end
 
-local rangeAt, faded = nil, nil
+local rangeAt, faded, inRange
+function M.DelayCue(s,now,lag,range)
+    if not (s.moving and s.on==true and s.fromShot and s.start and range==true) then return false end
+    if s.onAt and s.onAt>s.start then return false end
+    local due=M.Shot(s,lag)
+    return s.moveAt~=nil and s.moveAt<=due and now>=due+.1 and now<=due+.6 and s.warned~=s.start
+end
 local function Fade(now, force)
     if not force and rangeAt and now - rangeAt < 0.2 and now >= rangeAt then return end
     rangeAt = now
-    local far = Try(C_Spell and C_Spell.IsSpellInRange, ns.known and ns.known.arcane or ns.spells.auto[1], "target") == false
+    inRange = Try(C_Spell and C_Spell.IsSpellInRange, ns.known and ns.known.arcane or ns.spells.auto[1], "target")
+    local far = inRange == false
     if far ~= faded then faded = far;bar:SetAlpha(far and 0.4 or 1) end
 end
 function ns.UpdateSwingBar()
@@ -200,6 +207,13 @@ function ns.UpdateSwingBar()
     local phase, fill, left = M.View(st, now, lag)
     if not phase then root:Hide();return end
     Fade(now, not root:IsShown())
+    if phase=="held" and ns.db.swingSound and ns.db.swingStill and M.DelayCue(st,now,lag,inRange)
+        and Try(InCombatLockdown)==true and Try(UnitIsDeadOrGhost,"player")==false
+        and Try(UnitCanAttack,"player","target")==true and Try(UnitIsDeadOrGhost,"target")==false
+        and Try(C_Spell and C_Spell.IsSpellInRange,ns.known.arcane or 75,"target")==true then
+        st.warned=st.start
+        pcall(PlaySound,8959,"SFX")
+    end
     Paint(phase, fill, left, st.on == true and M.Mark(st, lag) or nil)
     root:Show()
 end
@@ -258,7 +272,7 @@ local function OnEvent(event, a, b, c)
         if how then Trace("cast-" .. how, true, err, now) end
     elseif event == "START_AUTOREPEAT_SPELL" then M.On(st, now);Trace("on", true, nil, now)
     elseif event == "STOP_AUTOREPEAT_SPELL" then M.Off(st);Trace("off", true, nil, now)
-    elseif event == "PLAYER_STARTED_MOVING" then M.Move(st)
+    elseif event == "PLAYER_STARTED_MOVING" then M.Move(st,now)
     elseif event == "PLAYER_STOPPED_MOVING" then M.Stop(st, now)
     elseif event == "UNIT_ATTACK_SPEED" then ReadSpeed()
     elseif event == "PLAYER_TARGET_CHANGED" then rangeAt = nil

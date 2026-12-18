@@ -130,7 +130,18 @@ local function Render()
     group:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
     group:SetShown(visible and #slots>0);group:EnableMouse(preview)
     root:EnableMouse(preview)
+    local warning=ns.DistanceWarning(lastState,lastOutput,visible and not preview)
     local key=preview and "arcane" or lastOutput.key
+    if warning then key=nil end
+    ns.rangeShade:SetShown(warning~=nil)
+    ns.rangeText:SetShown(warning~=nil)
+    ns.singleBadge:SetShown(visible and ns.singleLock==true and not warning and not preview)
+    if warning then
+        local font=math.floor(ns.db.mainSize*(warning=="调距离" and .28 or .39))
+        local path,old=ns.rangeText:GetFont()
+        if path and old~=font then ns.rangeText:SetFont(path,font,"OUTLINE") end
+        ns.rangeText:SetText(warning)
+    end
     if key=="mark" or key=="sting" or key=="auto" then key=nil end
     mainButton:SetShown(visible and key~=nil);mainButton:EnableMouse(visible and key~=nil and not preview and not lastState.inCombat)
     -- Colour: press this next. Grey: nothing is ready by then, this is the soonest.
@@ -139,7 +150,7 @@ local function Render()
     local digits=ns.db.previewNumbers and type(seconds)=="number" and seconds>0
     local caption=key and names[key] or (not preview and lastState.target and lastState.playerAlive and lastOutput.text) or nil
     local compact=ns.db.mainSize<44 and key and digits
-    ns.actionLabel:SetShown(visible and ns.db.cueLabels and caption~=nil and not compact)
+    ns.actionLabel:SetShown(visible and not warning and ns.db.cueLabels and caption~=nil and not compact)
     if caption then
         ns.actionLabel:SetText(caption)
         if grey or not key then ns.actionLabel:SetTextColor(1,.84,.38) else ns.actionLabel:SetTextColor(1,1,1) end
@@ -306,6 +317,13 @@ function ns.CreateUI()
     captionLayer:SetAllPoints(mainButton);captionLayer:EnableMouse(false)
     captionLayer:SetFrameLevel(overlay:GetFrameLevel()+1)
     ns.actionLabel=Label(captionLayer,mainButton)
+    ns.rangeShade=captionLayer:CreateTexture(nil,"BACKGROUND")
+    ns.rangeShade:SetAllPoints(captionLayer);ns.rangeShade:SetColorTexture(.78,.035,.025,.95)
+    ns.rangeText=captionLayer:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
+    ns.rangeText:SetPoint("CENTER",captionLayer,"CENTER",0,0);ns.rangeText:SetTextColor(1,1,1)
+    ns.singleBadge=captionLayer:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
+    ns.singleBadge:SetPoint("TOPLEFT",captionLayer,"TOPLEFT",1,-1)
+    ns.singleBadge:SetTextColor(.4,1,1);ns.singleBadge:SetText("单")
     local digits=overlay:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
     digits:SetPoint("CENTER",mainButton,"CENTER",0,4)
     digits:Hide()

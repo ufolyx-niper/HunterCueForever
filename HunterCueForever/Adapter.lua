@@ -750,7 +750,7 @@ local function TargetScan(probes,checkIsolation)
     return result
 end
 function ns.EffectiveTargets(s)
-    local mode=ns.db.targets
+    local mode=ns.singleLock and 1 or ns.db.targets
     if mode~=0 then
         ns.targetStatus={count=mode,effective=mode,code="manual",reason="手动"};return mode
     end
@@ -791,7 +791,7 @@ function ns.EffectiveTargets(s)
 end
 function ns.TargetStatusText()
     local t=ns.targetStatus or {count=0,effective=1,reason="等待采样"}
-    return (ns.db.targets==0 and "自动估算" or "手动").." / 确认 "..t.count..(t.count>=6 and "+" or "")
+    return (ns.singleLock and "临时单体" or ns.db.targets==0 and "自动估算" or "手动").." / 确认 "..t.count..(t.count>=6 and "+" or "")
         .." / 当前策略 "..t.effective.." / "..t.reason
         ..((t.unknown or 0)>0 and " / 未确认 "..t.unknown or "")..(t.partial and " / 部分采样" or "")..(t.victims and " / 正在攻击本队 "..t.victims or "")
 end
@@ -929,7 +929,7 @@ function ns.Snapshot(observeSting)
     local now=Now();local db=ns.db
     ns.ResolvePendingScan()
     ns.ReadHawkSlots()
-    local s={now=now,spells={},spec=ns.Profile(),targets=db.targets,targetsManual=db.targets,aoeVolley=db.aoeVolley,
+    local s={now=now,spells={},spec=ns.Profile(),targets=db.targets,targetsManual=ns.singleLock and 1 or db.targets,aoeVolley=db.aoeVolley,
         cooldowns=db.cooldowns,hawks={},readiness=false,stingEnabled=db.stingEnabled}
     for _,h in ipairs(ns.hawks) do s.hawks[#s.hawks+1]={arrives=h.arrives,expires=h.expires} end
     s.hawkPhase=ns.hawkState and ns.hawkState.phase
@@ -1047,6 +1047,11 @@ function ns.Snapshot(observeSting)
         s.spells[key]={id=id,ready=ready,remaining=remaining,oom=oom,range=range,usable=usable,burstReady=burstReady,burstReason=burstReason,
             queued=Call(IsCurrentSpell,id),cost=Cost(id),succeededAt=ns.successAt[key]}
         for k,v in pairs(facts or {}) do s.spells[key][k]=v end
+        if key=="mark" and range==false and db.rangeAlert then
+            local info=SpellAPI("GetSpellInfo",id)
+            local min,max=Num(Field(info,"minRange")),Num(Field(info,"maxRange"))
+            s.spells.mark.wideProbe=min==0 and max and max>=35
+        end
         if key~="auto" and ready~=nil then s.readiness=true end
     end
     s.melee=ProbeRange(s.spells,{"raptor","mongoose","strider"})
@@ -1167,6 +1172,8 @@ function ns.Command(message)
     if cmd=="" or cmd=="config" or cmd=="options" then
         if ns.LayoutLockedByCombat() then Say("请脱战后打开设置。");return end
         if ns.OpenOptions then ns.OpenOptions() end;return
+    elseif cmd=="toggle" then HunterCueForever_ToggleSingle();return
+    elseif cmd=="buffs" then ns.CheckPrep(true);return
     elseif cmd=="probe" then
         if ns.ProbeReport then for _,line in ipairs(ns.ProbeReport()) do Say(line) end end
         return
@@ -1236,10 +1243,11 @@ function ns.Command(message)
         return
     else
         Say("/hcf 打开设置；/hcf spec auto|bm|mm|sv · targets auto|1|3|6|next · volley on|off · burst on|off")
+        Say("/hcf toggle 切换单体锁定 · /hcf buffs 检查团本增益")
         Say("/hcf show|hide|lock|reset|status|probe · pos x y · /hcf help 查看命令")
         return
     end
-    if cmd=="targets" then ns.Snapshot();Say(ns.TargetStatusText()) end
+    if cmd=="targets" then ns.singleLock=nil;ns.ClearRotation();ns.Snapshot();Say(ns.TargetStatusText()) end
     if ns.ApplyUI then ns.ApplyUI() end
     if ns.RefreshOptions then ns.RefreshOptions() end
 end

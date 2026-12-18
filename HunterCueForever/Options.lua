@@ -48,7 +48,7 @@ function ns.SetOption(key,value)
         ns.db.burstX,ns.db.burstY=ns.GroupOrigin(ns.db,ns.known or {});ns.db.groupLayoutVersion=1
     end
     ns.db[key]=value;ns.resetArmed=false
-    if key=="targets" and ns.ResetTargets then ns.ResetTargets() end
+    if key=="targets" and ns.ResetTargets then ns.singleLock=nil;ns.ResetTargets();if ns.ClearRotation then ns.ClearRotation() end end
     if key=="spec" and ns.ResetTracking then ns.ResetTracking() end
     Refresh();return true
 end
@@ -68,6 +68,7 @@ function ns.ArrangeSmallIcons()
 end
 function ns.ResetAll()
     if not ns.resetArmed or Combat() then return false end
+    ns.singleLock=nil;if ns.ClearRotation then ns.ClearRotation() end
     ns.db=ns.Settings({});HunterCueForeverDB=ns.db;ns.resetArmed=false
     if ns.EndPreview then ns.EndPreview() end
     if ns.ResetTracking then ns.ResetTracking() end
@@ -344,10 +345,12 @@ local function buildRotation(pg)
     addDropdown(cd,"visibility","显示条件")
     addDropdown(cd,"spec","专精")
     addDropdown(cd,"targets","目标数量")
-    addNote(cd,"自动估算依据可见的敌方姓名板。敌人分散或需要控场时可改为强制单体。")
+    addNote(cd,"自动估算无法判断敌人间距。按键设置中可绑定「切换临时单体锁定」，或输入 /hcf toggle。再次切换恢复原模式。")
     addToggle(cd,"mmSniper","允许提示狙击")
     addToggle(cd,"aoeVolley","多目标时提示乱射")
     addNote(cd,"关闭时主图标不提示乱射，由您自行判断何时施放。")
+    addToggle(cd,"rangeAlert","主图标射程警告")
+    addNote(cd,"红底提示后退或靠近。无法确认方向时显示调距离。")
     addToggle(cd,"cueLabels","显示技能名")
     addToggle(cd,"previewNumbers","显示等待秒数")
     cd=pg.section()
@@ -355,7 +358,14 @@ local function buildRotation(pg)
 end
 
 local function buildReminders(pg)
-    local cd=pg.section("爆发")
+    local cd=pg.section("团本增益")
+    addToggle(cd,"prepCheck","脱战就位确认时在本地聊天栏提醒")
+    addNote(cd,"/hcf buffs 可手动检查以下项目。风之优雅只在本次已检测到覆盖且同组萨满仍在时提醒。")
+    addToggle(cd,"checkMongoose","猫鼬药剂")
+    addToggle(cd,"checkFood","食物增益（1248420）")
+    addToggle(cd,"checkMight","魂能之击")
+    addToggle(cd,"checkAir","风之优雅覆盖")
+    cd=pg.section("爆发")
     addToggle(cd,"cooldowns","显示爆发提醒")
     local burstText={berserking="狂暴",rapid="急速射击",wrath="狂野怒火"}
     for _,spell in ipairs(ns.burstOrder) do
@@ -397,6 +407,7 @@ local function buildReminders(pg)
     addToggle(cd,"swingBar","显示自动射击计时条")
     addToggle(cd,"swingText","显示文字",false,swingOn)
     addToggle(cd,"swingStill","停步提示",false,swingOn)
+    addToggle(cd,"swingSound","移动延误平射时播放一次提示音",false,function() return swingOn() and ns.db.swingStill end)
     addSlider(cd,"swingWidth","长度",80,400,"%d px",true,swingOn)
     addSlider(cd,"swingHeight","粗细",3,40,"%d px",true,swingOn)
     addSlider(cd,"swingFont","文字大小",8,24,"%d px",true,swingOn)
