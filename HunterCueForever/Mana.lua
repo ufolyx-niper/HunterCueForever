@@ -77,7 +77,7 @@ end
 local function Layout(db,preview)
     local dy=ns.appliedY or db.y
     local below=dy+(db.mainSize/2+db.manaGap+db.manaSize)*(ns.appliedScale or 1)>UIParent:GetHeight()/2
-    local gap=not preview and ns.shownDistance and ns.rangeManaGap or db.manaGap
+    local gap=(ns.shownDistance or (preview and db.rangeAlert)) and ns.rangeManaGap or db.manaGap
     if anchor.size~=db.manaSize or anchor.gap~=gap or anchor.below~=below then
         anchor.size=db.manaSize;anchor.gap=gap;anchor.below=below
         anchor:SetSize(db.manaSize,db.manaSize);anchor:ClearAllPoints()

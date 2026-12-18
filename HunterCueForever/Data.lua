@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "2.3.0"
+ns.version = "2.4.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -27,7 +27,7 @@ ns.futureKeys={"hawk","arcane","aimed","sniper","multi","volley"}
 ns.family = {hawk={"hawk","arcane"}, arcane={"hawk","arcane"},
     aimed={"aimed","multi"}, multi={"aimed","multi"},
     immolation={"immolation","explosive"}, explosive={"immolation","explosive"}}
-ns.defaults = {rangeAlert=true,rangeSound=false,swingSound=false,prepCheck=true,checkMongoose=true,checkFood=true,checkMight=true,checkAir=true,
+ns.defaults = {rangeAlert=true,rangeStyle="arrows",rangeSound=false,swingSound=false,prepCheck=true,checkMongoose=true,checkFood=true,checkMight=true,checkAir=true,
     aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirst="demon",runeHealth=80,manaSize=36,manaGap=10,spec="auto", targets=0, cooldowns=true,
     trackingReminder=true,trackingSize=28,trackingSide="right",previewNumbers=true,previewFontSize=22,
     mmSniper=true, enabled=true, locked=false, x=36, y=-80,
@@ -70,6 +70,7 @@ function ns.Settings(raw)
     for k,v in pairs(ns.defaults) do
         if type(raw[k])==type(v) then out[k]=raw[k] else out[k]=v end
     end
+    if out.rangeStyle~="frame" and out.rangeStyle~="words" then out.rangeStyle="arrows" end
     if out.runeFirst~="dark" then out.runeFirst="demon" end
     if not ns.specNames[out.spec] then out.spec="auto" end
     if (raw.targets~=nil and type(raw.targets)~="number")

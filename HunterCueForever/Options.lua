@@ -7,9 +7,10 @@ local _,ns=...
 local S=ns.Skin
 local C=S.C
 
-local enums={runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},targets={0,1,3,6},visibility={"always","target","combat"},
+local enums={rangeStyle={"arrows","frame","words"},runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},targets={0,1,3,6},visibility={"always","target","combat"},
     markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
 local labels={
+    rangeStyle={arrows="红框＋方向箭头",frame="仅红框",words="红框＋英文短词"},
     runeFirst={demon="恶魔符文",dark="黑暗符文"},
     spec={auto="自动识别",bm="兽王",mm="射击",sv="生存"},
     targets={[0]="自动估算",[1]="强制单体",[3]="强制 3 个以上",[6]="强制 6 个以上"},
@@ -350,8 +351,9 @@ local function buildRotation(pg)
     addToggle(cd,"aoeVolley","多目标时提示乱射")
     addNote(cd,"关闭时主图标不提示乱射，由您自行判断何时施放。")
     addToggle(cd,"rangeAlert","主图标射程警告")
+    addDropdown(cd,"rangeStyle","射程警告样式",false,function() return ns.db.rangeAlert end)
     addToggle(cd,"rangeSound","战斗中射程异常持续一秒时提示音",false,function() return ns.db.rangeAlert end)
-    addNote(cd,"主图标上方提示后退或靠近，方向不明时显示调距离。有效技能仍会显示。")
+    addNote(cd,"上箭头或 IN 提示靠近，下箭头或 OUT 提示后退。上下双箭头或 RANGE 表示需要调整距离，方向未确认。")
     addToggle(cd,"cueLabels","显示技能名")
     addToggle(cd,"previewNumbers","显示等待秒数")
     cd=pg.section()

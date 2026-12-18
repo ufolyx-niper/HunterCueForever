@@ -115,6 +115,36 @@ function ns.MarkGateWidth()
     if not ok or (issecretvalue and issecretvalue(w)) then return "s" end
     return type(w)=="number" and tostring(math.floor(w+.5)) or "?"
 end
+-- Draw chevrons with native lines, so the client font need not contain arrows.
+-- Build hidden groups once. Partial construction stays hidden on older clients.
+local rangeWords={["靠近"]="IN",["后退"]="OUT",["调距离"]="RANGE"}
+local function BuildArrows(holder)
+    local groups={}
+    for _,word in ipairs({"IN","OUT","RANGE"}) do
+        local g=CreateFrame("Frame",nil,holder)
+        g:Hide();g:EnableMouse(false);g:SetSize(26,30)
+        g:SetPoint("CENTER",holder,"CENTER",0,0)
+        local function Chevron(dir,center)
+            for layer=0,1 do
+                for side=-1,1,2 do
+                    local line=g:CreateLine(nil,"ARTWORK",nil,layer)
+                    line:SetThickness(layer==0 and 6 or 3.5)
+                    line:SetColorTexture(layer,layer,layer,1)
+                    line:SetStartPoint("CENTER",g,side*9,center-dir*3.5)
+                    line:SetEndPoint("CENTER",g,0,center+dir*4)
+                end
+            end
+        end
+        if word~="OUT" then Chevron(1,word=="IN" and 0 or 7.5) end
+        if word~="IN" then Chevron(-1,word=="OUT" and 0 or -7.5) end
+        groups[word]=g
+    end
+    return groups
+end
+local function RangeStyle()
+    if ns.db.rangeStyle=="arrows" and not ns.rangeArrows then return "words" end
+    return ns.db.rangeStyle
+end
 local function Render()
     if not root then return end
     if ns.RefreshEditControls then ns.RefreshEditControls() end
@@ -131,31 +161,34 @@ local function Render()
     root:EnableMouse(preview)
     local warning,bright=ns.DistanceWarning(lastState,visible and not preview)
     ns.shownDistance=warning
+    if preview and ns.db.rangeAlert then warning="调距离" end
     if ns.RefreshMana then ns.RefreshMana() end
     local key=preview and "arcane" or lastOutput.key
     if key=="mark" or key=="sting" or key=="auto" then key=nil end
     -- A pinned shot can go out of range during a GCD. Suppress only that
     -- stale image, never a valid Hawk or Sniper Shot.
     local offered=key and lastState.spells and lastState.spells[key]
-    if warning and offered and offered.range==false and not ns.selfSpell[key] and key~="volley" then key=nil end
-    ns.rangeShade:SetShown(warning~=nil)
-    ns.rangeText:SetShown(warning~=nil)
-    ns.rangeFill:SetShown(warning~=nil and not key)
+    if not preview and warning and offered and offered.range==false and not ns.selfSpell[key] and key~="volley" then key=nil end
+    local style=RangeStyle()
+    local word=rangeWords[warning]
+    ns.rangeHolder:SetShown(word~=nil and style~="frame")
+    ns.rangeText:SetShown(word~=nil and style=="words")
+    if ns.rangeArrows then
+        for code,g in pairs(ns.rangeArrows) do g:SetShown(style=="arrows" and word==code) end
+    end
     for _,edge in ipairs(ns.rangeEdges) do
         edge:SetShown(warning~=nil)
         if warning then edge:SetColorTexture(1,bright and .76 or .06,bright and .36 or .03,1) end
     end
     ns.singleBadge:SetShown(visible and ns.singleLock==true and key~=nil and not preview)
-    if warning then
-        ns.rangeShade:SetColorTexture(bright and 1 or .72,.02,.02,1)
-        ns.rangeText:SetText(warning)
-    end
+    if word and style=="words" then ns.rangeText:SetText(word) end
     mainButton:SetShown(visible and key~=nil);mainButton:EnableMouse(visible and key~=nil and not preview and not lastState.inCombat)
     -- Colour: press this next. Grey: nothing is ready by then, this is the soonest.
     local grey=not preview and lastOutput.grey==true
     local seconds=preview and 2 or grey and lastOutput.remaining or nil
     local digits=ns.db.previewNumbers and type(seconds)=="number" and seconds>0
     local caption=key and names[key] or (not preview and lastState.target and lastState.playerAlive and lastOutput.text) or nil
+    if caption=="调距离" then caption=nil end
     local compact=ns.db.mainSize<44 and key and digits
     ns.actionLabel:SetShown(visible and not warning and ns.db.cueLabels and caption~=nil and not compact)
     if caption then
@@ -226,11 +259,17 @@ function ns.ApplyUI()
     mainButton:SetPoint("TOPLEFT",root,"TOPLEFT",layout.mainX,0)
     -- Reserve the mana slot above the band; at the top edge avoid the burst row.
     local size=ns.db.mainSize
-    local font=math.max(13,math.min(34,math.floor(size*.36)))
-    local width,height=math.max(size+6,font*3+12),font+9
+    local font=math.max(12,math.min(24,math.floor(size*.29)))
+    local style=RangeStyle()
+    local scale=math.max(.8,math.min(1.6,size/56))
+    local width,height=font*4+6,font+6
+    if style=="arrows" then
+        width,height=26*scale,30*scale
+        for _,g in pairs(ns.rangeArrows) do g:SetScale(scale) end
+    end
     local shift=math.max(0,width/2-(UIParent:GetWidth()/2+x)/fit)
         -math.max(0,width/2-(UIParent:GetWidth()/2-x)/fit)
-    ns.rangeShade:SetSize(width,height);ns.rangeShade:ClearAllPoints()
+    ns.rangeHolder:SetSize(width,height);ns.rangeHolder:ClearAllPoints()
     local path=ns.rangeText:GetFont()
     if path then ns.rangeText:SetFont(path,font,"OUTLINE") end
     for j,edge in ipairs(ns.rangeEdges) do
@@ -246,15 +285,15 @@ function ns.ApplyUI()
     local need=(ns.db.manaPotion or ns.db.manaRune) and gap+ns.db.manaSize or (height+4)*fit
     ns.rangeManaGap=nil
     if space>=need then
-        ns.rangeShade:SetPoint("BOTTOM",mainButton,"TOP",shift,3)
-        ns.rangeManaGap=gap
+        ns.rangeHolder:SetPoint("BOTTOM",mainButton,"TOP",shift,3)
+        if style~="frame" then ns.rangeManaGap=gap end
     else
         local offset=6+ns.db.trackingSize
         local left=side=="right"
         if halfWidth+x<(size/2+width+6)*fit then left=false
         elseif halfWidth-x<(size/2+width+6)*fit then left=true end
         local pad=(left and side=="left" or not left and side=="right") and offset+4 or 6
-        ns.rangeShade:SetPoint(left and "RIGHT" or "LEFT",mainButton,left and "LEFT" or "RIGHT",left and -pad or pad,0)
+        ns.rangeHolder:SetPoint(left and "RIGHT" or "LEFT",mainButton,left and "LEFT" or "RIGHT",left and -pad or pad,0)
     end
     trackingIcon:SetSize(ns.db.trackingSize,ns.db.trackingSize);trackingIcon:ClearAllPoints()
     if side=="right" then trackingIcon:SetPoint("LEFT",mainButton,"RIGHT",4,0)
@@ -351,17 +390,18 @@ function ns.CreateUI()
     captionLayer:SetAllPoints(mainButton);captionLayer:EnableMouse(false)
     captionLayer:SetFrameLevel(overlay:GetFrameLevel()+1)
     ns.actionLabel=Label(captionLayer,mainButton)
-    ns.rangeShade=captionLayer:CreateTexture(nil,"BACKGROUND")
-    ns.rangeFill=captionLayer:CreateTexture(nil,"BACKGROUND")
-    ns.rangeFill:SetAllPoints(captionLayer);ns.rangeFill:SetColorTexture(.64,.015,.015,.9)
+    ns.rangeHolder=CreateFrame("Frame",nil,captionLayer)
+    ns.rangeHolder:Hide();ns.rangeHolder:EnableMouse(false)
+    local ok,groups=pcall(BuildArrows,ns.rangeHolder)
+    if ok then ns.rangeArrows=groups end
     ns.rangeEdges={}
     for j,side in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
         local edge=captionLayer:CreateTexture(nil,"ARTWORK")
         edge:SetPoint(side,captionLayer,side,j==3 and -3 or j==4 and 3 or 0,j==1 and 3 or j==2 and -3 or 0)
         ns.rangeEdges[j]=edge
     end
-    ns.rangeText=captionLayer:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
-    ns.rangeText:SetPoint("CENTER",ns.rangeShade,"CENTER",0,0);ns.rangeText:SetTextColor(1,1,1)
+    ns.rangeText=ns.rangeHolder:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
+    ns.rangeText:SetPoint("CENTER",ns.rangeHolder,"CENTER",0,0);ns.rangeText:SetTextColor(1,1,1)
     ns.singleBadge=captionLayer:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
     ns.singleBadge:SetPoint("TOPLEFT",captionLayer,"TOPLEFT",1,-1)
     ns.singleBadge:SetTextColor(.4,1,1);ns.singleBadge:SetText("单")
