@@ -21,7 +21,10 @@ end
 function ns.MarkCue(s)
     local p=s.spells and s.spells.mark
     if not p or not s.target or not s.playerAlive or s.markPending or s.scanBlocked then return end
-    if not s.markInCombat and (s.inCombat~=false or s.targetInCombat~=false) then return end
+    -- Both parties must be positively out of combat for a pre-pull cue.
+    if s.inCombat==false and s.targetInCombat==false then
+        if s.markOut==false then return end
+    elseif not s.markInCombat then return end
     if s.markReminder=="priority" then
         local c=s.classification
         if c~="elite" and c~="rareelite" and c~="worldboss" and not s.bossTarget then return end

@@ -154,11 +154,18 @@ local function Render()
     if ns.UpdateHawkBars then ns.UpdateHawkBars() end
     if ns.RefreshSwingBar then ns.RefreshSwingBar() end
     local preview=ns.preview==true
-    local visible=ns.ShouldShow(ns.db,lastState,preview) and (not renderFault or preview)
+    local allowed=ns.db.enabled and not renderFault
+    local visible=preview or (allowed and ns.ShouldShow(ns.db,lastState,false))
+    local tracking=ns.db.trackingReminder and (preview or (allowed and ns.TrackVisible(ns.db,lastState)
+        and (lastState.trackingIcon~=nil or lastState.nativeTrackingIcons~=nil)))
+    local burst=preview or (allowed and ns.BurstVisible(ns.db,lastState))
+    local mark,canMark=ns.MarkCue(lastState)
+    if preview then mark="missing";canMark=true end
+    local marking=preview or (allowed and mark~=nil)
     root:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
-    root:SetShown(visible)
+    root:SetShown(visible or tracking)
     group:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
-    group:SetShown(visible and #slots>0);group:EnableMouse(preview and not ns.cue)
+    group:SetShown((burst or marking) and #slots>0);group:EnableMouse(preview and not ns.cue)
     root:EnableMouse(preview)
     local warning,bright=ns.DistanceWarning(lastState,visible and not preview)
     ns.shownDistance=warning
@@ -182,7 +189,7 @@ local function Render()
         if warning then edge:SetColorTexture(1,bright and .76 or .06,bright and .36 or .03,1) end
     end
     if ns.jointEdges then
-        for _,edge in ipairs(ns.jointEdges) do edge:SetShown(ns.cue~=nil and key~=nil and not warning) end
+        for _,edge in ipairs(ns.jointEdges) do edge:SetShown(visible and ns.cue~=nil and key~=nil and not warning) end
     end
     ns.singleBadge:SetShown(visible and ns.singleLock==true and key~=nil and not preview)
     if word and style=="words" then ns.rangeText:SetText(word) end
@@ -190,6 +197,7 @@ local function Render()
     -- Colour: press this next. Grey: nothing is ready by then, this is the soonest.
     local grey=not preview and lastOutput.grey==true
     local seconds=preview and 2 or grey and lastOutput.remaining or nil
+    local digitSize=ns.FitFont(ns.db.previewFontSize)
     local digits=ns.db.previewNumbers and type(seconds)=="number" and seconds>0
     local caption=key and names[key] or (not preview and lastState.target and lastState.playerAlive and lastOutput.text) or nil
     if caption=="调距离" then caption=nil end
@@ -211,54 +219,68 @@ local function Render()
         icon:SetDesaturated(grey)
         if digits then
             ns.waitDigits:SetText(tostring(math.ceil(seconds)))
-            if ns.waitDigits.hcfSize~=ns.db.previewFontSize then
+            if ns.waitDigits.hcfSize~=digitSize then
                 local path,_,flags=ns.waitDigits:GetFont()
-                if path then ns.waitDigits:SetFont(path,ns.db.previewFontSize,flags);ns.waitDigits.hcfSize=ns.db.previewFontSize end
+                if path then ns.waitDigits:SetFont(path,digitSize,flags);ns.waitDigits.hcfSize=digitSize end
             end
         end
         ns.waitDigits:SetShown(digits==true)
         local font=cd.GetCountdownFontString and cd:GetCountdownFontString()
-        if font and font.GetFont and font.SetFont and (font~=cd.hcfFontObject or cd.hcfFontSize~=ns.db.previewFontSize) then
+        if font and font.GetFont and font.SetFont and (font~=cd.hcfFontObject or cd.hcfFontSize~=digitSize) then
             local path,_,flags=font:GetFont()
-            if path and font:SetFont(path,ns.db.previewFontSize,flags)~=false then
-                cd.hcfFontObject=font;cd.hcfFontSize=ns.db.previewFontSize
+            if path and font:SetFont(path,digitSize,flags)~=false then
+                cd.hcfFontObject=font;cd.hcfFontSize=digitSize
             end
         end
     else ns.waitDigits:Hide();cd:Clear();displayedKey=nil;displayedID=nil end
-    PaintTrackingCells(visible and not preview and ns.db.trackingReminder and lastState.nativeTrackingIcons)
+    PaintTrackingCells(tracking and not preview and ns.db.trackingReminder and lastState.nativeTrackingIcons)
     local texture=preview and 132328 or lastState.trackingIcon
-    if visible and ns.db.trackingReminder and texture then
+    if tracking and texture then
         trackingIcon:SetTexture(texture);trackingIcon:Show()
     else trackingIcon:Hide() end
     if preview and not wasPreview then root:Raise() end
     wasPreview=preview
-    local ready=ns.BurstReady(lastState);local mark,canMark=ns.MarkCue(lastState)
-    if preview then mark="missing";canMark=true end
+    local ready=burst and ns.BurstReady(lastState) or {}
     ready.mark=mark~=nil
     local enabled={};for _,k in ipairs(slots) do enabled[k]=true end
     for _,k in ipairs(ns.reminderOrder) do
         local b=buttons[k]
-        local shown=visible and enabled[k] and (preview or ready[k]==true) or false
+        local eligible=(k=="mark" and marking) or (k~="mark" and burst)
+        local shown=eligible and enabled[k] and (preview or ready[k]==true) or false
+        -- The native missing-Mark clip is closed when a Mark is already on the
+        -- target. A separate, non-glowing reminder uses readable timers only.
+        local soon=k=="mark" and shown and mark=="soon"
+        if k=="mark" then
+            ns.markSoon:SetShown(soon and not lastState.markEstimated)
+            if soon and not lastState.markEstimated then ns.markSoon.icon:SetTexture(ns.SpellIcon(k)) end
+            if soon then shown=false end
+        end
         b:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
         b:SetShown(shown);b:EnableMouse(shown and not preview and not lastState.inCombat)
         if shown then b.icon:SetTexture(ns.SpellIcon(k)) end
         if k=="mark" then
-            local soon=mark=="soon"
             b.icon:SetDesaturated(not canMark and not soon)
             ns.markLabel:SetShown(shown and ns.db.cueLabels)
-            ns.markLabel:SetText(soon and "|cffffcb47将到期|r" or canMark and "|cffff6666缺印记|r" or "|cffffcc99缺印记|r")
-            ns.SetGlow(b,shown and ns.db.markGlow and (canMark or soon),b.visualSize or ns.db.burstSize)
+            ns.soonLabel:SetShown(soon and ns.db.cueLabels and not lastState.markEstimated)
+            local label=soon and ns.soonLabel or ns.markLabel
+            label:SetText(soon and "|cffffcb47将到期|r" or canMark and "|cffff6666缺印记|r" or "|cffffcc99缺印记|r")
+            ns.SetGlow(b,shown and ns.db.markGlow and canMark,b.visualSize or ns.db.burstSize)
         elseif ns.burstOption[k] then ns.SetGlow(b,shown and ns.db.burstGlow,b.visualSize or ns.db.burstSize) end
     end
 end
 function ns.ApplyUI()
     if not root then return end
-    if ns.LayoutLockedByCombat() and ns.cue then ns.layoutRefreshPending=true;return end
+    if ns.LayoutLockedByCombat() and ns.cue then
+        ns.layoutRefreshPending=true
+        if ns.RefreshTrueshotVisibility then pcall(ns.RefreshTrueshotVisibility) end
+        return
+    end
     ns.MigrateGroup()
     slots=ns.ReminderSlots(ns.db,ns.known or {})
     local p=ns.db.joint and ns.CueGeometry(ns.db,UIParent:GetWidth(),UIParent:GetHeight(),slots) or nil
     if ns.db.joint and not p then return end
     ns.cue=p
+    ns.UpdateFontScale()
     layout=ns.IconLayout(ns.db,0);ns.hudLayout=layout
     root:SetSize(layout.width,layout.height)
     local x,y,fit,ax,ay=ns.LayoutGeometry(ns.db,UIParent:GetWidth(),UIParent:GetHeight(),layout)
@@ -270,7 +292,14 @@ function ns.ApplyUI()
     -- Reserve the mana slot above the band; at the top edge avoid the burst row.
     local size=ns.db.mainSize
     for i,t in ipairs(ns.jointEdges) do t:SetSize(i<3 and size or 1,i<3 and 1 or size) end
-    local font=math.max(12,math.min(24,math.floor(size*.29)))
+    local font=ns.FitFont(math.max(12,math.min(24,math.floor(size*.29))))
+    for _,label in ipairs({ns.actionLabel,ns.markLabel,ns.soonLabel,ns.singleBadge}) do
+        local name=label:GetFont()
+        if name then
+            local factor=label==ns.markLabel and ns.markHolder and (p and ns.db.stingSize or ns.db.burstSize)/MARK_BASE or 1
+            label:SetFont(name,ns.FitFont(label==ns.singleBadge and 10 or 13,factor),"OUTLINE")
+        end
+    end
     local style=RangeStyle()
     local scale=math.max(.8,math.min(1.6,size/56))
     local width,height=font*4+6,font+6
@@ -330,8 +359,12 @@ function ns.ApplyUI()
             local offset=gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0))
             local oy=0
             if p then
-                if k=="mark" then offset=p.mark;size=34
+                if k=="mark" then offset=p.mark;size=ns.db.stingSize
                 else offset=p.first+(i-1)*p.pitch;oy=p.burst end
+            end
+            if k=="mark" then
+                ns.markSoon:ClearAllPoints();ns.markSoon:SetSize(size,size)
+                ns.markSoon:SetPoint("CENTER",group,"CENTER",offset,oy)
             end
             if k=="mark" and ns.markHolder then
                 -- Fixed clip geometry inside the holder; the size is its scale.
@@ -356,6 +389,7 @@ local function AbortDrag()
 end
 function ns.EndPreview()
     ns.preview=false;AbortDrag()
+    if ns.ClosePositionEdit then ns.ClosePositionEdit() end
     if ns.StopStingDrag then ns.StopStingDrag(false) end
     if ns.StopPrepDrag then ns.StopPrepDrag(false) end
     if ns.StopTrueshotDrag then ns.StopTrueshotDrag(false) end
@@ -376,7 +410,7 @@ function ns.FinishPreview()
 end
 function ns.TogglePreview()
     if ns.LayoutLockedByCombat() then ns.EndPreview();return false end
-    if ns.preview then ns.EndPreview() else ns.preview=true;Render() end;return true
+    if ns.preview then ns.EndPreview() else if ns.BeginPositionEdit then ns.BeginPositionEdit() end;ns.preview=true;Render() end;return true
 end
 local function OpenSettings() ns.Command("config") end
 function ns.CreateUI()
@@ -474,6 +508,11 @@ function ns.CreateUI()
         end
         b:Hide();buttons[key]=b
     end
+    ns.markSoon=CreateFrame("Frame",nil,group)
+    ns.markSoon:Hide();ns.markSoon:EnableMouse(false)
+    ns.markSoon.icon=ns.markSoon:CreateTexture(nil,"ARTWORK")
+    ns.markSoon.icon:SetAllPoints(ns.markSoon);ns.markSoon.icon:SetTexCoord(.08,.92,.08,.92)
+    ns.soonLabel=Label(ns.markSoon,ns.markSoon)
     ns.burstButtons=buttons;ns.ApplyUI()
 end
 function ns.UpdateUI(s,out)

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "2.6.0"
+ns.version = "2.7.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -31,7 +31,7 @@ ns.defaults = {rangeAlert=true,rangeStyle="arrows",rangeSound=false,swingSound=f
     prepPanel=true,airCombat=true,airGlow=true,prepX=-245,prepY=-70,airSize=40,prepSize=34,
     checkCarrot=true,checkEmpty=true,checkOil=true,checkFlask=true,checkScorp=false,
     checkKings=true,checkWild=true,checkPack=true,foodKind="either",checkMongoose=true,checkFood=true,checkMight=true,checkAir=true,
-    aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirst="demon",runeHealth=80,manaSize=36,manaGap=10,spec="auto", targets=0, cooldowns=true,
+    aoeVolley=false,probe=false,manaPotion=true,manaRune=true,runeFirst="demon",runeHealth=80,manaSize=36,manaGap=10,spec="auto", targets=0, cooldowns=true,
     trackingReminder=true,trackingSize=28,trackingSide="right",previewNumbers=true,previewFontSize=22,
     mmSniper=true, enabled=true, locked=false, x=36, y=-80,
     mainSize=56,burstSize=32,burstSpacing=8,rowGap=12,iconLayoutVersion=1,
@@ -68,6 +68,14 @@ for i,key in ipairs(ns.reminderOrder) do
         ns.layoutKeys[#ns.layoutKeys+1]=field
     end
 end
+ns.defaults.displayPolicy=1
+ns.defaults.burstVisibility="combat"
+ns.defaults.stingVisibility="target"
+ns.defaults.trackVisibility="target"
+ns.defaults.markOut=true
+ns.defaults.trueshotVisibility="both"
+ns.defaults.trueshotGlow=true
+ns.defaults.swingCombat=true
 ns.defaults.joint=false
 ns.defaults.jointScale=100
 ns.defaults.cueSpacing=6
@@ -136,6 +144,17 @@ function ns.Settings(raw)
             if ns.defaults[k]~=nil and type(ns.defaults[k])==type(v) then out.beforeJoint[k]=v end
         end
     end
+    -- Apply the new display defaults once. Existing feature switches, including
+    -- explicitly saved Mark conditions and diagnostics, are independent.
+    if raw.displayPolicy==nil then
+        for _,key in ipairs({"visibility","burstVisibility","trackVisibility","stingVisibility","trueshotVisibility","swingCombat"}) do
+            out[key]=ns.defaults[key]
+        end
+    end
+    if out.burstVisibility~="always" and out.burstVisibility~="target" then out.burstVisibility="combat" end
+    if out.stingVisibility~="combat" then out.stingVisibility="target" end
+    if out.trackVisibility~="combat" then out.trackVisibility="target" end
+    if out.trueshotVisibility~="combat" and out.trueshotVisibility~="rest" then out.trueshotVisibility="both" end
     return out
 end
 -- Timer bars: the text goes inside a bar that is tall enough for it, else below.
@@ -231,6 +250,14 @@ function ns.ShouldShow(db,state,preview)
     return db.visibility=="always" or (db.visibility=="target" and state and state.target==true)
         or (db.visibility=="combat" and state and state.inCombat==true) or false
 end
+function ns.BurstVisible(d,s)
+    if not d.enabled or not d.cooldowns then return false end
+    return d.burstVisibility=="always" or (d.burstVisibility=="target" and s.target==true)
+        or (d.burstVisibility=="combat" and s.inCombat==true)
+end
+function ns.TrackVisible(d,s)
+    return d.enabled and d.trackingReminder and s.target==true and (d.trackVisibility~="combat" or s.inCombat==true)
+end
 function ns.SelectRank(ranks, learned)
     for i=#ranks,1,-1 do if learned[ranks[i]] then return ranks[i] end end
 end
@@ -264,23 +291,26 @@ function ns.CueGeometry(d,w,h,slots)
     if k<=0 then return end
     local q=k*d.jointScale/100
     local gap=d.cueSpacing
-    local top=math.max(d.manaSize,d.trackingSize,d.airSize)
-    local sub=math.max(d.burstSize,d.trueshotSize)
-    local dy=d.mainSize/2+top/2+gap+1
-    local by=d.mainSize/2+sub/2+gap+4
     local track=d.trackingReminder
     local mana=d.manaPotion or d.manaRune
     local air=d.airCombat
+    local top=math.max(mana and d.manaSize or 0,track and d.trackingSize or 0,air and d.airSize or 0)
     local nx=(track and 1 or 0)+(mana and 1 or 0)+(air and 1 or 0)
     local start=-(nx-1)*(top+gap)/2
     local n=0
     for _,key in ipairs(slots) do if key~="mark" then n=n+1 end end
     local hasAura=d.trueshotReminder and ns.KnowsTrueshot and ns.KnowsTrueshot()
+    local sub=math.max(n>0 and d.burstSize or 0,hasAura and d.trueshotSize or 0)
+    local dy=d.mainSize/2+top/2+gap+1
+    local by=d.mainSize/2+sub/2+gap+4
     local count=n+(hasAura and 1 or 0)
     local pitch=sub+gap
-    local hw=math.max(98,(count*pitch-gap)/2,(nx*(top+gap)-gap)/2,d.mainSize/2+gap+math.max(d.stingSize,34),d.hawkWidth-62)
-    local high=math.max(106,dy+top/2)
-    local low=by+sub/2+9+2*math.max(d.hawkHeight,d.hawkFont+3+d.hawkHeight)+3
+    local side=d.stingSize
+    local hasMark=slots[#slots]=="mark"
+    local sideReach=(hasMark or (d.stingEnabled and ns.known and ns.known.sting)) and side or 0
+    local hw=math.max(98,(count*pitch-gap)/2,(nx*(top+gap)-gap)/2,d.mainSize/2+gap+sideReach,d.hawkBars and d.hawkWidth-62 or 0)
+    local high=math.max(106,dy+top/2,sideReach/2)
+    local low=math.max(sideReach/2,by+sub/2+(d.hawkBars and 12+2*(d.hawkHeight+d.hawkFont+3) or 0))
     local pad=12*k
     q=math.min(q,(w-2*pad)/(2*hw),(h-2*pad)/(high+low))
     local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
@@ -294,8 +324,8 @@ function ns.CueGeometry(d,w,h,slots)
         if type(pw)=="number" and pw>0 then return math.floor(v*pw/extent+.5)*extent/pw end
         return v
     end
-    return {x=snap(x),y=snap(y,true),k=k,q=q,top=dy,track=start,mana=start+(track and top+gap or 0),
-        air=-start,sting=-d.mainSize/2-gap-d.stingSize/2,mark=d.mainSize/2+gap+17,
+    return {x=snap(x),y=snap(y,true),k=k,q=q,slots=count,side=sideReach,nx=nx,topSize=top,subSize=sub,top=dy,track=start,mana=start+(track and top+gap or 0),
+        air=-start,sting=-d.mainSize/2-gap-d.stingSize/2,mark=d.mainSize/2+gap+side/2,
         burst=-by,first=-(count-1)*pitch/2,pitch=pitch,trueshot=(count-1)*pitch/2,
         hawkY=-by-sub/2-9,hawkX=62-d.hawkWidth/2}
 end
@@ -305,4 +335,55 @@ function ns.CuePlace(frame,dx,dy)
     frame:SetScale(p.q);frame:ClearAllPoints()
     frame:SetPoint("CENTER",UIParent,"CENTER",p.x/p.q+dx,p.y/p.q+dy)
     return true
+end
+
+-- The skin is measured in design pixels. Keep font minima in physical pixels.
+function ns.UpdateFontScale()
+    ns.glyphScale=nil
+    if ns.cue then
+        local h=UIParent:GetHeight()
+        local _,height
+        if GetPhysicalScreenSize then _,height=GetPhysicalScreenSize() end
+        ns.glyphScale=ns.cue.q*((type(height)=="number" and height>0) and height/h or 1)
+    end
+end
+function ns.FitFont(size,relative)
+    local scale=(ns.glyphScale or 0)*(relative or 1)
+    if not (scale>0 and scale<math.huge) then return size end
+    return math.max(size,math.ceil(9/scale))
+end
+-- Compare design rectangles with the shared preset, never read another addon's frames.
+function ns.LayoutAlert(d,p)
+    if not d.joint or not p then return "" end
+    local z=p.q/p.k
+    local x,y=960+p.x/p.k,540-p.y/p.k
+    local top=y-math.max(p.nx>0 and p.top+p.topSize/2 or 0,d.mainSize/2,p.side/2)*z
+    local wide=math.max(d.mainSize/2+d.cueSpacing+p.side,(p.nx*(p.topSize+d.cueSpacing)-d.cueSpacing)/2,
+        (p.slots*p.pitch-d.cueSpacing)/2)*z
+    local low=y+math.max(p.slots>0 and -p.burst+p.subSize/2 or 0,d.mainSize/2,p.side/2)*z
+    local issues={}
+    if top<430 and low>290 and x+wide>1056 and x-wide<1146 then issues[#issues+1]="本人减益" end
+    if x+wide>1151 and x-wide<1391 and top<528 and low>308 then issues[#issues+1]="普通计时条" end
+    if x+wide>826 and x-wide<1043 and top<375 and low>349 then issues[#issues+1]="首领读条" end
+    if x+wide>632 and x-wide<818 and top<420 and low>355 then issues[#issues+1]="强调条" end
+    if x-wide<1010 and x+wide>880 and low>435 and top<650 then issues[#issues+1]="人物区域" end
+    if d.hawkBars then
+        local hh=d.hawkHeight
+        local hf=ns.FitFont(d.hawkFont)
+        if not ns.BarTextInside(hh,hf) then hh=hh+hf+3 end
+        local l=x+(62-d.hawkWidth)*z
+        local t=y-p.hawkY*z
+        local b=t+(2*hh+2)*z
+        if d.swingBar then
+            local sw,sh=d.swingWidth*z/2,d.swingHeight
+            local sf=ns.FitFont(d.swingFont)
+            if not ns.BarTextInside(sh,sf) then sh=sh+sf+3 end
+            local sx,sy=960+d.swingX,540-d.swingY
+            if l<sx+sw+3 and x+62*z>sx-sw-3 and b>sy-sh*z/2-3 and t<sy+sh*z/2+3 then
+                issues[#issues+1]="雄鹰与自动射击条"
+            end
+        end
+    end
+    if #issues>0 then return "可能重叠："..table.concat(issues,"、").."。建议缩放 100%、间距 6，或重置布局。" end
+    return "按团本预设估算。其他插件位置有改动时，请解锁预览核对。"
 end

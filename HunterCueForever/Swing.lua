@@ -143,7 +143,7 @@ local function Restart()
 end
 
 local function Geometry()
-    local w, h, font = ns.db.swingWidth, ns.db.swingHeight, ns.db.swingFont
+    local w, h, font = ns.db.swingWidth, ns.db.swingHeight, ns.FitFont(ns.db.swingFont)
     local path, _, flags = text:GetFont()
     if path then text:SetFont(path, font, flags) end
     local inside = ns.BarTextInside(h, font)
@@ -211,6 +211,7 @@ function ns.UpdateSwingBar()
         if faded ~= false then faded = false;bar:SetAlpha(1) end
         Paint("move", 0.6, 1.1, 0.8);root:Show();return
     end
+    if ns.db.swingCombat and Try(InCombatLockdown)~=true then root:Hide();return end
     local lag = Lag(now)
     local phase, fill, left = M.View(st, now, lag)
     if not phase then root:Hide();return end
@@ -255,7 +256,7 @@ root:SetScript("OnDragStop", function() ns.StopSwingDrag(true) end)
 
 -- "shot" lines in the action trace: source, reload, error of the prediction.
 local function Trace(how, readable, err, now)
-    if not ns.TraceEvent then return end
+    if not ns.db or not ns.db.probe or not ns.TraceEvent then return end
     pcall(ns.TraceEvent, "shot", string.format("%s|%s|%s|%s", how, readable and "read" or "hidden",
         st.speed and string.format("%.2f", st.speed) or "?", err and string.format("%.2f", err) or "-"), now)
 end

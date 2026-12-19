@@ -187,17 +187,18 @@ local function TargetKind()
 end
 function ns.TraceTarget(now)
     trace.selection=(trace.selection or 0)+1
-    if trace.combat then Line(now,"target",trace.selection,TargetKind()) end
+    if trace.combat and ns.db and ns.db.probe then Line(now,"target",trace.selection,TargetKind()) end
 end
 function ns.TraceCast(key,now)
     if not trace.combat then return end
     Line(now,"cast",key)
 end
 function ns.TraceIcon(s,out)
+    if not ns.db or not ns.db.probe then trace.combat=s.inCombat==true;trace.paused=true;return end
     local now=s.now
     local combat=s.inCombat==true
-    if combat~=trace.combat then
-        trace.combat=combat
+    if combat~=trace.combat or (combat and trace.paused) then
+        trace.paused=nil;trace.combat=combat
         Line(now,combat and "combat" or "leave",s.spec or "?")
         trace.distance=nil;trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.hawk=nil;trace.mask=nil;trace.maskLines=0
         if combat then

@@ -35,7 +35,7 @@ for i = 1, COUNT do
 end
 
 local function Geometry()
-    local w, h, font = ns.db.hawkWidth, ns.db.hawkHeight, ns.db.hawkFont
+    local w, h, font = ns.db.hawkWidth, ns.db.hawkHeight, ns.FitFont(ns.db.hawkFont)
     local inside = ns.BarTextInside(h, font)
     local each = inside and h or h + font + 3
     root:SetSize(w, COUNT * each + (COUNT - 1) * GAP)

@@ -189,7 +189,7 @@ function ns.ReadHawkSlots(changedSlot,force)
         if row.kind=="unknown" then complete=false end
     end
     local changed=Num(ns.Clean(changedSlot))
-    if changedSlot~=nil and ns.TraceEvent then
+    if changedSlot~=nil and ns.db and ns.db.probe and ns.TraceEvent then
         local row=changed and rows[changed]
         pcall(ns.TraceEvent,"totem",(changed or "s").."|"..(not row and "-" or row.kind=="unknown" and (row.foreign and "foreign" or "hidden") or row.kind),now)
     end
@@ -242,9 +242,9 @@ local function Duration(id,ignoreGCD)
     if type(zero)~="boolean" then zero=nil end
     return object,zero,remaining
 end
-local function Availability(key,id,gcd,now)
+local function Availability(key,id,gcd,now,sample)
     local usable,oom,ok=Pair(C_Spell and C_Spell.IsSpellUsable,id)
-    local cd=Cooldown(id);local remaining=Remaining(cd,now)
+    local cd=sample or Cooldown(id);local remaining=Remaining(cd,now)
     local main=false;for _,k in ipairs(ns.futureKeys) do if k==key then main=true end end
     local object,zero,ownRemaining
     if main then object,zero,ownRemaining=Duration(id,true) end
@@ -329,11 +329,10 @@ local function Availability(key,id,gcd,now)
 end
 -- Burst reminders describe OWN cooldown readiness, not the next main action.
 -- A readable native ignore-GCD result outranks timing/cache heuristics.
-local function BurstAvailability(key,id,gcd,now,usable,oom)
+local function BurstAvailability(key,id,gcd,now,usable,oom,cd)
     if ns.fences[key] and now<ns.fences[key] then return false,"施放后同步" end
     if type(usable)~="boolean" or type(oom)~="boolean" then return nil,"可用性或资源未知" end
     if oom then return false,"资源不足" end
-    local cd=Cooldown(id)
     if cd.enabled==false then return false,"技能未启用" end
     if cd.enabled~=true then return nil,"冷却启用状态未知" end
     local duration=SpellAPI("GetSpellCooldownDuration",id,true)
@@ -945,7 +944,7 @@ function ns.Snapshot(observeSting)
         end
     end
     s.burstRacial=db.burstRacial;s.burstRapid=db.burstRapid;s.burstWrath=db.burstWrath
-    s.markReminder=db.markReminder;s.markInCombat=db.markInCombat
+    s.markReminder=db.markReminder;s.markInCombat=db.markInCombat;s.markOut=db.markOut
     s.classification=Call(UnitClassification,"target");s.targetInCombat=Call(UnitAffectingCombat,"target")
     if s.classification~="worldboss" and db.markReminder=="priority" then
         for i=1,5 do
@@ -975,7 +974,7 @@ function ns.Snapshot(observeSting)
     elseif human~=false then s.targetReason=human and "目标是玩家" or "目标类型未知"
     elseif attack~=true then s.targetReason=attack==false and "目标不可攻击" or "攻击资格未知" end
     s.target=s.targetReason==nil
-    s.trackingIcon=ns.TrackingIcon(s)
+    if ns.TrackVisible(db,s) then s.trackingIcon=ns.TrackingIcon(s) end
     local cast,castOK,castKey,castRemaining,castStartedAt,castID,castHint=CastInfo(now)
     local channel,channelOK=Call(UnitChannelInfo,"player")
     s.casting=not castOK or not channelOK or cast~=nil or channel~=nil
@@ -1029,30 +1028,37 @@ function ns.Snapshot(observeSting)
     s.gcdClock=gcd.clock
     s.gcdEstimated=gcd.estimated
     s.gcd=gcd.active==true;s.gcdKnown=gcd.active~=nil;s.gcdStart=gcd.start;s.gcdRemaining=gcd.remaining;s.gcdDuration=gcdObject
+    local showBurst=ns.BurstVisible(db,s) and s.playerAlive and not s.scanBlocked
     for key,id in pairs(ns.known) do
-        local ready,remaining,oom,usable,burstReady,facts=Availability(key,id,gcd,now)
-        local burstReason
-        if ns.burstOption[key] then burstReady,burstReason=BurstAvailability(key,id,gcd,now,usable,oom) end
-        local range,rangeReadable=SpellAPI("IsSpellInRange",id,"target")
-        if rangeReadable and range==nil and (key=="sniper" or key=="aimed" or key=="arcane" or key=="mark") then
-            local name=SpellAPI("GetSpellName",id)
-            if type(name)=="string" then range=SpellAPI("IsSpellInRange",name,"target") end
+        local toggle=ns.burstOption[key]
+        if toggle and not (showBurst and db[toggle]) then
+            s.spells[key]={id=id,burstReason="当前显示条件未满足"}
+        else
+            local sample=toggle and Cooldown(id) or nil
+            local ready,remaining,oom,usable,burstReady,facts=Availability(key,id,gcd,now,sample)
+            local burstReason
+            if ns.burstOption[key] then burstReady,burstReason=BurstAvailability(key,id,gcd,now,usable,oom,sample) end
+            local range,rangeReadable=SpellAPI("IsSpellInRange",id,"target")
+            if rangeReadable and range==nil and (key=="sniper" or key=="aimed" or key=="arcane" or key=="mark") then
+                local name=SpellAPI("GetSpellName",id)
+                if type(name)=="string" then range=SpellAPI("IsSpellInRange",name,"target") end
+            end
+            if s.spec=="mm" and (key=="aimed" or key=="sniper") then
+                facts.castMS=Num(Field(SpellAPI("GetSpellInfo",id),"castTime"))
+                facts.instant=facts.castMS==0
+            end
+            -- Base cooldown ignores talented reductions. Do not sort MM by it.
+            if s.spec=="mm" and facts.estimated and not gcd.clock then remaining=nil;facts.estimated=nil end
+            s.spells[key]={id=id,ready=ready,remaining=remaining,oom=oom,range=range,usable=usable,burstReady=burstReady,burstReason=burstReason,
+                queued=Call(IsCurrentSpell,id),cost=Cost(id),succeededAt=ns.successAt[key]}
+            for k,v in pairs(facts or {}) do s.spells[key][k]=v end
+            if key=="mark" and range==false and db.rangeAlert then
+                local info=SpellAPI("GetSpellInfo",id)
+                local min,max=Num(Field(info,"minRange")),Num(Field(info,"maxRange"))
+                s.spells.mark.wideProbe=min==0 and max and max>=35
+            end
+            if key~="auto" and ready~=nil then s.readiness=true end
         end
-        if s.spec=="mm" and (key=="aimed" or key=="sniper") then
-            facts.castMS=Num(Field(SpellAPI("GetSpellInfo",id),"castTime"))
-            facts.instant=facts.castMS==0
-        end
-        -- Base cooldown ignores talented reductions. Do not sort MM by it.
-        if s.spec=="mm" and facts.estimated and not gcd.clock then remaining=nil;facts.estimated=nil end
-        s.spells[key]={id=id,ready=ready,remaining=remaining,oom=oom,range=range,usable=usable,burstReady=burstReady,burstReason=burstReason,
-            queued=Call(IsCurrentSpell,id),cost=Cost(id),succeededAt=ns.successAt[key]}
-        for k,v in pairs(facts or {}) do s.spells[key][k]=v end
-        if key=="mark" and range==false and db.rangeAlert then
-            local info=SpellAPI("GetSpellInfo",id)
-            local min,max=Num(Field(info,"minRange")),Num(Field(info,"maxRange"))
-            s.spells.mark.wideProbe=min==0 and max and max>=35
-        end
-        if key~="auto" and ready~=nil then s.readiness=true end
     end
     s.melee=ProbeRange(s.spells,{"raptor","mongoose","strider"})
     s.ranged=ProbeRange(s.spells,{"arcane","auto"})
@@ -1191,7 +1197,9 @@ function ns.Command(message)
     elseif cmd=="targets" and arg=="next" then ns.db.targets=({[0]=1,[1]=3,[3]=6,[6]=0})[ns.db.targets];ns.ResetTargets()
     elseif cmd=="targets" and arg=="auto" then ns.db.targets=0;ns.ResetTargets()
     elseif cmd=="targets" and (arg=="1" or arg=="3" or arg=="6") then ns.db.targets=tonumber(arg);ns.ResetTargets()
-    elseif cmd=="burst" and (arg=="on" or arg=="off") then ns.db.cooldowns=arg=="on"
+    elseif cmd=="burst" and (arg=="on" or arg=="off") then
+        if ns.db.joint and ns.LayoutLockedByCombat() then Say("统一布局请在脱战后调整爆发栏");return end
+        ns.db.cooldowns=arg=="on"
     elseif cmd=="volley" and (arg=="on" or arg=="off") then ns.db.aoeVolley=arg=="on"
     elseif cmd=="show" then ns.db.enabled=true
     elseif cmd=="hide" then ns.db.enabled=false
@@ -1225,7 +1233,7 @@ function ns.Command(message)
             or s.nativeTrackingIcons and "目标类型受限，已交给原生控件显示"
             or s.trackingIcon and ("请开启 "..(SpellAPI("GetSpellName",trackingCache.spell) or "对应追踪"))
             or not trackingCache.talented and "天赋未确认" or "当前无需提醒或追踪信息不可读")
-            .." / 位于主图标"..(ns.db.trackingSide=="left" and "左侧" or "右侧").."（屏幕边缘可换侧）")
+            ..(ns.db.joint and " / 位于主图标上方" or " / 位于主图标"..(ns.db.trackingSide=="left" and "左侧" or "右侧").."（屏幕边缘可换侧）"))
         if s.target then
             local memo={};for k,v in pairs(ns.RotationState()) do memo[k]=v end
             if memo.pin then local pin={};for k,v in pairs(memo.pin) do pin[k]=v end;memo.pin=pin end

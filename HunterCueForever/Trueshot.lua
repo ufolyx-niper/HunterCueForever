@@ -100,14 +100,17 @@ local function Refresh()
     local dead = UnitIsDeadOrGhost("player")
     local okRest, resting = pcall(IsResting)
     resting = okRest and not IsSecret(resting) and resting == true
-    root:SetShown(initialized == true and not unsupported and ns.db.enabled and ns.db.trueshotReminder
+    local mode=ns.db.trueshotVisibility
+    local permitted=mode=="both" or (mode=="combat" and combat==true) or (mode=="rest" and combat==false)
+    root:SetShown(permitted and initialized == true and not unsupported and ns.db.enabled and ns.db.trueshotReminder
         and known == true and (combat == true or not resting) and not IsSecret(dead) and dead == false)
 end
+ns.RefreshTrueshotVisibility=Refresh
 function ns.UpdateTrueshotPreview()
     local editing = ns.preview == true and not ns.LayoutLockedByCombat()
     local on = editing and ns.db.trueshotReminder and (not ns.cue or known==true)
     preview:SetShown(on)
-    ns.SetGlow(preview, on, ns.db.trueshotSize)
+    ns.SetGlow(preview, on and ns.db.trueshotGlow, ns.db.trueshotSize)
     preview:EnableMouse(editing and not ns.db.locked)
     anchor:SetShown(not editing)
     if not ns.LayoutLockedByCombat() and not dragging then
@@ -147,7 +150,7 @@ function ns.ApplyTrueshot()
             -- Fixed clip geometry; the size setting is scale only.
             root:SetScale(ns.db.trueshotSize / ICON_SIZE);Place(anchor)
         end
-        if ask then ns.SetGlow(ask, true, ICON_SIZE) end
+        if ask then ns.SetGlow(ask, ns.db.trueshotGlow, ICON_SIZE) end
         ns.UpdateTrueshotPreview()
         Refresh()
     end)

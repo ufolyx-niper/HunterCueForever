@@ -78,13 +78,23 @@ local function Layout(db,preview)
     if ns.cue then
         if anchor.cueLayout==ns.cue and anchor.cuePreview==preview then return end
         anchor.cueLayout=ns.cue;anchor.cuePreview=preview
+        for _,f in ipairs({bottle,rune}) do
+            local font=f.label:GetFont()
+            if font then f.label:SetFont(font,ns.FitFont(12),"OUTLINE") end
+        end
         anchor:SetSize(db.manaSize,db.manaSize);anchor:ClearAllPoints()
         anchor:SetScale(ns.cue.q)
         anchor:SetPoint("CENTER",ns.mainButton,"CENTER",ns.cue.mana,ns.cue.top)
         anchor.size=nil;anchor:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
         return
     end
-    anchor.cueLayout=nil
+    if anchor.cueLayout then
+        for _,f in ipairs({bottle,rune}) do
+            local font=f.label:GetFont()
+            if font then f.label:SetFont(font,12,"OUTLINE") end
+        end
+        anchor.cueLayout=nil
+    end
     anchor:SetScale(1)
     local dy=ns.appliedY or db.y
     local below=dy+(db.mainSize/2+db.manaGap+db.manaSize)*(ns.appliedScale or 1)>UIParent:GetHeight()/2

@@ -442,7 +442,7 @@ end
 RefreshTarget = function()
     local alive=UnitIsDeadOrGhost("player")
     local combat=UnitAffectingCombat("player")
-    local visible=ns.db.visibility~="combat" or (not IsSecret(combat) and combat==true)
+    local visible=ns.db.stingVisibility~="combat" or (not IsSecret(combat) and combat==true)
     root:SetShown(initialized==true and not unsupported and not ns.stingConflict and ns.db.enabled
         and ns.db.stingEnabled and ns.known.sting~=nil and visible
         and not IsSecret(alive) and alive==false and TargetIsAttackable())
