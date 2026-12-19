@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "2.7.0"
+ns.version = "2.8.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -84,79 +84,6 @@ ns.optionBounds.cueSpacing={4,12}
 ns.layoutKeys[#ns.layoutKeys+1]="jointScale"
 ns.layoutKeys[#ns.layoutKeys+1]="cueSpacing"
 ns.specNames = {auto="自动", bm="兽王", mm="射击", sv="生存"}
-function ns.Settings(raw)
-    local out = {}
-    if type(raw) ~= "table" then raw = {} end
-    for k,v in pairs(ns.defaults) do
-        if type(raw[k])==type(v) then out[k]=raw[k] else out[k]=v end
-    end
-    if out.foodKind~="agi" and out.foodKind~="crit" then out.foodKind="either" end
-    if raw.airCombat==nil and raw.checkAir==false then out.airCombat=false end
-    if raw.prepPanel==nil and raw.prepCheck==false then out.prepPanel=false end
-    if out.rangeStyle~="frame" and out.rangeStyle~="words" then out.rangeStyle="arrows" end
-    if out.runeFirst~="dark" then out.runeFirst="demon" end
-    if not ns.specNames[out.spec] then out.spec="auto" end
-    if (raw.targets~=nil and type(raw.targets)~="number")
-        or (out.targets~=0 and out.targets~=1 and out.targets~=3 and out.targets~=6) then out.targets=1 end
-    if out.markReminder~="off" and out.markReminder~="priority" and out.markReminder~="all" then out.markReminder="priority" end
-    -- Old priority profiles saved false even when the option had never been touched.
-    if raw.markCombatDefaultApplied~=true then
-        out.markInCombat=out.markReminder=="priority" or raw.markInCombat==true
-    end
-    out.markCombatDefaultApplied=true
-    if out.trackingSide~="left" then out.trackingSide="right" end
-    if out.burstDirection~="left" and out.burstDirection~="right" then out.burstDirection="right" end
-    out.groupLayoutVersion=raw.groupLayoutVersion==1 and 1 or 0
-    local function Number(v,fallback)
-        if type(v)~="number" or v~=v or math.abs(v)==math.huge then return fallback end
-        return v
-    end
-    local legacy=raw.iconLayoutVersion~=1 and (raw.scale~=nil or raw.x~=nil or raw.y~=nil or raw.layoutVersion~=nil or raw.displayVersion~=nil)
-    if legacy then
-        local scale=math.max(.6,math.min(2,Number(raw.scale,1)))
-        local x=math.max(-4000,math.min(4000,Number(raw.x,180)))
-        local y=math.max(-4000,math.min(4000,Number(raw.y,-130)))
-        local w,h,left,top,m,b,gap=370,222,12,61,52,30,12
-        if raw.displayVersion==2 then w,h,left,top,m,b,gap=360,raw.showDetails==true and 276 or 172,8,8,56,32,26
-        elseif raw.layoutVersion==2 then w,h,left,top,m,b=400,270,12,66,56,32 end
-        if raw.layoutVersion~=2 and raw.displayVersion~=2 then x=x*scale;y=y*scale end
-        -- Translate with the old unrounded dimensions before rounding new sizes.
-        out.x=x+(left+m/2-w/2)*scale;out.y=y+(h/2-top-m/2)*scale
-        out.mainSize=m*scale;out.burstSize=b*scale;out.burstSpacing=8*scale;out.rowGap=gap*scale
-    end
-    out.iconLayoutVersion=1
-    for k,bounds in pairs(ns.optionBounds) do
-        out[k]=Number(out[k],ns.defaults[k])
-        out[k]=math.max(bounds[1],math.min(bounds[2],out[k]))
-        if not ns.positionKeys[k] then out[k]=math.floor(out[k]+0.5) end
-    end
-    -- Before 2.1.0 the text size of the Hawk bars followed their height.
-    if type(raw.hawkFont)~="number" and type(raw.hawkHeight)=="number" then
-        out.hawkFont=math.max(8,math.min(20,math.floor(out.hawkHeight*0.65+0.5)))
-    end
-    out.layoutVersion=2
-    if raw.displayVersion~=2 and out.visibility=="always" then out.visibility="target" end
-    out.displayVersion=2
-    if out.visibility~="always" and out.visibility~="target" and out.visibility~="combat" then out.visibility="target" end
-    if type(raw.beforeJoint)=="table" then
-        out.beforeJoint={}
-        for k,v in pairs(raw.beforeJoint) do
-            if ns.defaults[k]~=nil and type(ns.defaults[k])==type(v) then out.beforeJoint[k]=v end
-        end
-    end
-    -- Apply the new display defaults once. Existing feature switches, including
-    -- explicitly saved Mark conditions and diagnostics, are independent.
-    if raw.displayPolicy==nil then
-        for _,key in ipairs({"visibility","burstVisibility","trackVisibility","stingVisibility","trueshotVisibility","swingCombat"}) do
-            out[key]=ns.defaults[key]
-        end
-    end
-    if out.burstVisibility~="always" and out.burstVisibility~="target" then out.burstVisibility="combat" end
-    if out.stingVisibility~="combat" then out.stingVisibility="target" end
-    if out.trackVisibility~="combat" then out.trackVisibility="target" end
-    if out.trueshotVisibility~="combat" and out.trueshotVisibility~="rest" then out.trueshotVisibility="both" end
-    return out
-end
 -- Timer bars: the text goes inside a bar that is tall enough for it, else below.
 function ns.BarTextInside(height,font) return height>=font+2 end
 -- x/y locate the main icon centre, not the bounding box centre.

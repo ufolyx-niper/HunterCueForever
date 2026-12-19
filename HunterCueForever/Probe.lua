@@ -139,7 +139,7 @@ function ns.ProbeReport()
     return lines
 end
 
--- Action trace: what the main icon showed and what the player cast, in order.
+-- Action trace: recommendation and display request, not verified screen output.
 -- A ring of short text lines in the same saved table. Spell keys, times and
 -- flags only: no unit names, GUIDs or chat. Written after the icon has been
 -- decided and never read back by the addon.
@@ -164,9 +164,31 @@ local function Line(now,kind,...)
     for i=1,select("#",...) do parts[#parts+1]=tostring((select(i,...))) end
     Put(table.concat(parts,"|"))
 end
--- Requests, cast-bar starts and failures, with the same gating as casts.
+local opening=ns.CueCore.buffer(1.5,24)
+local function enabled() return ns.db and ns.db.probe end
+function ns.ResetOpening()
+    opening.clear()
+    trace.combat=false;trace.paused=true;trace.request=nil
+end
+function ns.TraceBoundary(event,now)
+    if not enabled() then ns.ResetOpening();return end
+    if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD"
+        or event=="PLAYER_LOGOUT" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
+        if trace.combat then Line(now,"leave",trace.spec or "?") end
+        ns.ResetOpening()
+    end
+end
+-- Only the primary shot record is a hit on this path. A "same" report
+-- is evidence about the other source, never a second shot.
+
 function ns.TraceEvent(kind,key,now)
-    if not trace.combat then return end
+    if not enabled() then return end
+    if not trace.combat then
+        if kind=="shot" and (key:match("^cast%-shot|") or key:match("^swing%-shot|")) then
+            opening.push(now,"shot",key)
+        end
+        return
+    end
     Line(now,kind,key)
 end
 local function Flag(id)
@@ -190,15 +212,28 @@ function ns.TraceTarget(now)
     if trace.combat and ns.db and ns.db.probe then Line(now,"target",trace.selection,TargetKind()) end
 end
 function ns.TraceCast(key,now)
-    if not trace.combat then return end
+    if not enabled() then return end
+    if not trace.combat then
+        if ns.spells[key] then opening.push(now,"cast",key) end
+        return
+    end
     Line(now,"cast",key)
 end
-function ns.TraceIcon(s,out)
-    if not ns.db or not ns.db.probe then trace.combat=s.inCombat==true;trace.paused=true;return end
+function ns.TraceIcon(s,out,request)
+    if not enabled() then
+        if not trace.paused then ns.ResetOpening() end
+        trace.combat=s.inCombat==true
+        return
+    end
     local now=s.now
     local combat=s.inCombat==true
     if combat~=trace.combat or (combat and trace.paused) then
-        trace.paused=nil;trace.combat=combat
+        trace.paused=nil;trace.combat=combat;trace.request=nil;trace.spec=s.spec
+        if combat then
+            for _,entry in ipairs(opening.drain(now)) do
+                Line(entry.at,"opening",entry.kind,entry.key)
+            end
+        else opening.clear() end
         Line(now,combat and "combat" or "leave",s.spec or "?")
         trace.distance=nil;trace.shown=nil;trace.casting=nil;trace.moving=nil;trace.targets=nil;trace.flags=nil;trace.sting=nil;trace.hawk=nil;trace.mask=nil;trace.maskLines=0
         if combat then
@@ -209,6 +244,7 @@ function ns.TraceIcon(s,out)
         end
     end
     if not combat then return end
+    if request and request~=trace.request then trace.request=request;Line(now,"display",request) end
     local distance=ns.shownDistance or "-"
     if distance~=trace.distance then
         if trace.distance or distance~="-" then Line(now,"distance",distance) end

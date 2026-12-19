@@ -145,14 +145,14 @@ local function RangeStyle()
     if ns.db.rangeStyle=="arrows" and not ns.rangeArrows then return "words" end
     return ns.db.rangeStyle
 end
-local function Render()
+local function Render(periodic)
     if not root then return end
     if ns.RefreshEditControls then ns.RefreshEditControls() end
     if ns.UpdateStingPreview then ns.UpdateStingPreview() end
     if ns.UpdatePrepPreview then ns.UpdatePrepPreview() end
     if ns.UpdateTrueshotPreview then ns.UpdateTrueshotPreview() end
-    if ns.UpdateHawkBars then ns.UpdateHawkBars() end
-    if ns.RefreshSwingBar then ns.RefreshSwingBar() end
+    if not periodic and ns.UpdateHawkBars then ns.UpdateHawkBars() end
+    if not periodic and ns.RefreshSwingBar then ns.RefreshSwingBar() end
     local preview=ns.preview==true
     local allowed=ns.db.enabled and not renderFault
     local visible=preview or (allowed and ns.ShouldShow(ns.db,lastState,false))
@@ -170,7 +170,7 @@ local function Render()
     local warning,bright=ns.DistanceWarning(lastState,visible and not preview)
     ns.shownDistance=warning
     if preview and ns.db.rangeAlert then warning="调距离" end
-    if ns.RefreshMana then ns.RefreshMana() end
+    if not periodic and ns.RefreshMana then ns.RefreshMana() end
     local key=preview and "arcane" or lastOutput.key
     if key=="mark" or key=="sting" or key=="auto" then key=nil end
     -- A pinned shot can go out of range during a GCD. Suppress only that
@@ -202,7 +202,10 @@ local function Render()
     local caption=key and names[key] or (not preview and lastState.target and lastState.playerAlive and lastOutput.text) or nil
     if caption=="调距离" then caption=nil end
     local compact=ns.db.mainSize<44 and key and digits
-    ns.actionLabel:SetShown(visible and not warning and ns.db.cueLabels and caption~=nil and not compact)
+    local showCaption=visible and not warning and ns.db.cueLabels and caption~=nil and not compact
+    ns.actionLabel:SetShown(showCaption)
+    ns.lastDisplayReason=ns.CueCore.displayReason(ns.db.enabled,preview,lastState.scanBlocked,visible,key~=nil,
+        warning and "range" or not lastState.target and "no-target" or showCaption and "caption" or "empty")
     if caption then
         ns.actionLabel:SetText(caption)
         if grey or not key then ns.actionLabel:SetTextColor(1,.84,.38) else ns.actionLabel:SetTextColor(1,1,1) end
@@ -267,6 +270,56 @@ local function Render()
             ns.SetGlow(b,shown and ns.db.markGlow and canMark,b.visualSize or ns.db.burstSize)
         elseif ns.burstOption[k] then ns.SetGlow(b,shown and ns.db.burstGlow,b.visualSize or ns.db.burstSize) end
     end
+end
+local function PlaceSlots(p,locked)
+    if not ns.groupDragging then
+        local gl=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark")
+        local gx,gy=ns.GroupOrigin(ns.db,ns.known)
+        local x,y,scale,ax,ay=ns.GroupGeometry(gx,gy,UIParent:GetWidth(),UIParent:GetHeight(),gl)
+        if p then x,y,scale,ax,ay=p.x,p.y,p.q,p.x/p.q,p.y/p.q;gl.width=140;gl.height=1 end
+        -- Never move an existing native holder or its parent in combat.
+        if locked and ns.markHolder then
+            gl.firstOffset=ns.groupLayout.firstOffset
+        else
+            ns.groupLayout=gl
+            ns.groupAppliedX=x;ns.groupAppliedY=y;ns.groupAppliedScale=scale
+            group:SetSize(gl.width,gl.height);group:SetScale(scale);group:ClearAllPoints()
+            group:SetPoint("CENTER",UIParent,"CENTER",ax,ay)
+        end
+        for i,k in ipairs(slots) do
+            local b=buttons[k];local size=k=="mark" and gl.markSize or gl.size
+            local offset=gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0))
+            local oy=0
+            if p then
+                if k=="mark" then offset=p.mark;size=ns.db.stingSize
+                else offset=p.first+(i-1)*p.pitch;oy=p.burst end
+            end
+            if k=="mark" and not (locked and ns.markHolder) then
+                ns.markSoon:ClearAllPoints();ns.markSoon:SetSize(size,size)
+                ns.markSoon:SetPoint("CENTER",group,"CENTER",offset,oy)
+            end
+            if k=="mark" and ns.markHolder then
+                -- Fixed clip geometry inside the holder; the size is its scale.
+                if not locked then
+                    local scale=size/MARK_BASE
+                    b.visualSize=MARK_BASE;ns.markHolder:SetScale(scale);ns.markHolder:ClearAllPoints()
+                    ns.markHolder:SetPoint("CENTER",group,"CENTER",offset/scale,0)
+                end
+            else
+                b.visualSize=size;b:SetSize(size,size);b:ClearAllPoints();b:SetPoint("CENTER",group,"CENTER",offset,oy)
+            end
+        end
+    end
+end
+function ns.RefreshCombatSlots()
+    if not group or not root then return end
+    slots=ns.ReminderSlots(ns.db,ns.known)
+    local p=ns.cue and ns.CueGeometry(ns.db,UIParent:GetWidth(),UIParent:GetHeight(),slots)
+    if ns.cue then
+        if not p then return end
+        p.x,p.y,p.q=ns.cue.x,ns.cue.y,ns.cue.q
+    end
+    PlaceSlots(p,true)
 end
 function ns.ApplyUI()
     if not root then return end
@@ -345,37 +398,7 @@ function ns.ApplyUI()
     if not ns.markHolder and not ns.markGateFailed and buttons.mark and not ns.LayoutLockedByCombat() then
         if not pcall(BuildMarkGate,buttons.mark) then ns.markGateFailed=true end
     end
-    if not ns.groupDragging then
-        slots=ns.ReminderSlots(ns.db,ns.known)
-        local gl=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark");ns.groupLayout=gl
-        local gx,gy=ns.GroupOrigin(ns.db,ns.known)
-        local x,y,scale,ax,ay=ns.GroupGeometry(gx,gy,UIParent:GetWidth(),UIParent:GetHeight(),gl)
-        if p then x,y,scale,ax,ay=p.x,p.y,p.q,p.x/p.q,p.y/p.q;gl.width=140;gl.height=1 end
-        ns.groupAppliedX=x;ns.groupAppliedY=y;ns.groupAppliedScale=scale
-        group:SetSize(gl.width,gl.height);group:SetScale(scale);group:ClearAllPoints()
-        group:SetPoint("CENTER",UIParent,"CENTER",ax,ay)
-        for i,k in ipairs(slots) do
-            local b=buttons[k];local size=k=="mark" and gl.markSize or gl.size
-            local offset=gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0))
-            local oy=0
-            if p then
-                if k=="mark" then offset=p.mark;size=ns.db.stingSize
-                else offset=p.first+(i-1)*p.pitch;oy=p.burst end
-            end
-            if k=="mark" then
-                ns.markSoon:ClearAllPoints();ns.markSoon:SetSize(size,size)
-                ns.markSoon:SetPoint("CENTER",group,"CENTER",offset,oy)
-            end
-            if k=="mark" and ns.markHolder then
-                -- Fixed clip geometry inside the holder; the size is its scale.
-                local scale=size/MARK_BASE
-                b.visualSize=MARK_BASE;ns.markHolder:SetScale(scale);ns.markHolder:ClearAllPoints()
-                ns.markHolder:SetPoint("CENTER",group,"CENTER",offset/scale,0)
-            else
-                b.visualSize=size;b:SetSize(size,size);b:ClearAllPoints();b:SetPoint("CENTER",group,"CENTER",offset,oy)
-            end
-        end
-    end
+    PlaceSlots(p,false)
     if ns.ApplySting then ns.ApplySting() end
     if ns.ApplyPrep then ns.ApplyPrep() end
     if ns.ApplyTrueshot then ns.ApplyTrueshot() end
@@ -515,14 +538,14 @@ function ns.CreateUI()
     ns.soonLabel=Label(ns.markSoon,ns.markSoon)
     ns.burstButtons=buttons;ns.ApplyUI()
 end
-function ns.UpdateUI(s,out)
+function ns.UpdateUI(s,out,periodic)
     lastState=s;lastOutput=out;renderFault=false
     if s.inCombat and ns.preview then ns.EndPreview() end
-    Render()
+    Render(periodic)
 end
 function ns.ShowError()
     ns.shownDistance=nil
-    renderFault=true
+    renderFault=true;ns.lastDisplayReason="fault"
     if ns.preview then Render();return end
     lastOutput={}
     if root then

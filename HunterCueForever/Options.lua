@@ -1,14 +1,9 @@
 -- SPDX-License-Identifier: MIT
 local _,ns=...
-
--- Settings: validation (ns.SetOption and friends), the standalone settings window drawn with Skin.lua, the launcher page in the
--- game's own settings list, and the positioning toolbar. Nothing at file level creates a frame; the window is built the first
--- time it is opened. Nothing here is saved except through ns.SetOption / ns.db.
 local S=ns.Skin
 local C=S.C
-
-local enums={foodKind={"either","agi","crit"},rangeStyle={"arrows","frame","words"},runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},targets={0,1,3,6},visibility={"always","target","combat"},
-    markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
+local rules=ns.OptionRules
+local enums,groupedFields,Combat,Refresh=rules.enums,rules.groupedFields,rules.Combat,rules.Refresh
 local labels={foodKind={either="敏捷或暴击",agi="仅敏捷",crit="仅暴击"},
     rangeStyle={arrows="红框＋方向箭头",frame="仅红框",words="红框＋英文短词"},
     runeFirst={demon="恶魔符文",dark="黑暗符文"},
@@ -28,74 +23,6 @@ labels.stingVisibility=labels.trackVisibility
 enums.trueshotVisibility={"both","combat","rest"}
 labels.trueshotVisibility={both="战斗内外",combat="仅战斗中",rest="仅脱战时"}
 ns.optionEnums=enums
-local layoutFields={airGlow=true,trueshotGlow=true,joint=true,jointScale=true,cueSpacing=true,prepSize=true,airSize=true,hawkWidth=true,hawkHeight=true,hawkFont=true,swingWidth=true,swingHeight=true,swingFont=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
-for key in pairs(ns.positionKeys) do layoutFields[key]=true end
-local groupedFields={cooldowns=true,burstRapid=true,burstWrath=true,burstRacial=true,markReminder=true,
-    trueshotReminder=true,trackingReminder=true,airCombat=true,manaPotion=true,manaRune=true,stingEnabled=true,hawkBars=true}
-local internalKeys={displayPolicy=true,layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
-
-local function ValidNumber(v) return type(v)=="number" and v==v and math.abs(v)<1e10 end
-local function Combat() return ns.LayoutLockedByCombat~=nil and ns.LayoutLockedByCombat()==true end
-local function Refresh()
-    if ns.ApplyUI then ns.ApplyUI() end
-    ns.RefreshOptions()
-end
-
------------------------------------------------------------------- setting functions
-
-function ns.SetPosition(x,y)
-    if Combat() or not ValidNumber(x) or not ValidNumber(y) or math.abs(x)>4000 or math.abs(y)>4000 then return false end
-    if not ns.SavePosition then return false end
-    ns.SavePosition(x,y);ns.resetArmed=false;Refresh();return true
-end
-function ns.SetOption(key,value)
-    if key==nil or ns.defaults[key]==nil or internalKeys[key] then return false end
-    if (layoutFields[key] or (ns.db.joint and groupedFields[key])) and Combat() then return false end
-    if type(value)~=type(ns.defaults[key]) then return false end
-    if ns.optionBounds[key] then local b=ns.optionBounds[key];if not ValidNumber(value) or value<b[1] or value>b[2] then return false end end
-    if enums[key] then local found=false;for _,v in ipairs(enums[key]) do if v==value then found=true end end;if not found then return false end end
-    if ns.optionBounds[key] and not ns.positionKeys[key] then value=math.floor(value+0.5) end
-    if (key=="burstX" or key=="burstY") and ns.db.groupLayoutVersion~=1 then
-        ns.db.burstX,ns.db.burstY=ns.GroupOrigin(ns.db,ns.known or {});ns.db.groupLayoutVersion=1
-    end
-    if key=="joint" then
-        if ns.preview and ns.EndPreview then ns.EndPreview() end
-        if ns.db.joint~=value then ns.SelectJoint(ns.db,value) end
-    else ns.db[key]=value end
-    ns.resetArmed=false
-    if key=="targets" and ns.ResetTargets then ns.singleLock=nil;ns.ResetTargets();if ns.ClearRotation then ns.ClearRotation() end end
-    if key=="spec" and ns.ResetTracking then ns.ResetTracking() end
-    Refresh();return true
-end
-function ns.ResetLayout()
-    if Combat() then return false end
-    if ns.db.joint then ns.SelectJoint(ns.db,true);ns.resetArmed=false;Refresh();return true end
-    for _,k in ipairs(ns.layoutKeys) do ns.db[k]=ns.defaults[k] end
-    ns.db.auxiliaryLayoutVersion=0;ns.db.groupLayoutVersion=0
-    ns.resetArmed=false;Refresh();return true
-end
-function ns.ArrangeSmallIcons()
-    if Combat() then return false end
-    if ns.db.joint then return false end
-    local slots=ns.ReminderSlots(ns.db,ns.known or {})
-    local l=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark")
-    ns.db.burstX=ns.db.x+l.firstOffset
-    ns.db.burstY=ns.db.y-ns.db.mainSize/2-ns.db.rowGap-ns.db.burstSize/2
-    ns.db.groupLayoutVersion=1;Refresh();return true
-end
-function ns.ResetAll()
-    if not ns.resetArmed or Combat() then return false end
-    ns.singleLock=nil;if ns.ClearRotation then ns.ClearRotation() end
-    if ns.preview and ns.EndPreview then ns.EndPreview() end
-    local unified=ns.db.joint
-    ns.db=ns.Settings({});HunterCueForeverDB=ns.db;ns.resetArmed=false
-    if unified then ns.SelectJoint(ns.db,true) end
-    if ns.EndPreview then ns.EndPreview() end
-    if ns.ResetTracking then ns.ResetTracking() end
-    if ns.ResetTargets then ns.ResetTargets() end
-    Refresh();return true
-end
-
 ------------------------------------------------------------------ positioning toolbar
 
 local win

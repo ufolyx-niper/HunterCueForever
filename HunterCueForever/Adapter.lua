@@ -1,52 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- All game-state reads and event payloads terminate in this guarded adapter.
-local _, ns = ...
-function ns.Clean(v)
-    if issecretvalue and issecretvalue(v) then return nil,false end
-    return v,true
-end
-local function Call(fn,...)
-    if type(fn)~="function" then return nil,false end
-    local ok,v=pcall(fn,...)
-    if not ok then return nil,false end
-    return ns.Clean(v)
-end
-local function Pair(fn,...)
-    if type(fn)~="function" then return nil,nil,false end
-    local ok,a,b=pcall(fn,...)
-    if not ok then return nil,nil,false end
-    local av,ar=ns.Clean(a);local bv,br=ns.Clean(b)
-    return av,bv,ar and br
-end
-local function ReadField(t,k) return t[k] end
-local function Field(t,k)
-    local v,readable=ns.Clean(t)
-    if not readable or type(v)~="table" then return nil,false end
-    return Call(ReadField,v,k)
-end
-local function Num(v)
-    if type(v)=="number" and v==v and math.abs(v)<1e15 then return v end
-end
-local function Now() return Call(GetTime) or 0 end
-local function CastInfo(now)
-    if type(UnitCastingInfo)~="function" then return nil,false end
-    local ok,name,_,_,started,ends,_,castID,_,spellID=pcall(UnitCastingInfo,"player")
-    if not ok then return nil,false end
-    local readable;name,readable=ns.Clean(name)
-    if not readable then return nil,false end
-    started=Num(ns.Clean(started));ends=Num(ns.Clean(ends));spellID=Num(ns.Clean(spellID))
-    castID=ns.Clean(castID)
-    if type(castID)~="string" and type(castID)~="number" then castID=nil end
-    local key=spellID and ns.byID[spellID]
-    if type(name)=="string" and started and ends and started<=ends and started/1000<=now
-        and ends/1000>now and ends/1000-now<=6 and key and ns.castTime[key] then
-        return name,true,key,ends/1000-now,started/1000,castID
-    end
-    return name,true,nil,nil,nil,nil,key
-end
-local function SpellAPI(name,...)
-    return Call(C_Spell and C_Spell[name],...)
-end
+local _,ns=...
+local api=ns.ReadAPI
+local Call,Pair,Field,Num,Now,CastInfo,SpellAPI=api.Call,api.Pair,api.Field,api.Num,api.Now,api.CastInfo,api.SpellAPI
 ns.known={};ns.cooldownCache={};ns.fences={};ns.pending={};ns.inferred={};ns.attempts={};ns.generation=0
 ns.successAt={};ns.markSeen={};ns.sentCasts={}
 ns.hawks={};ns.seenSuccess={}
@@ -81,69 +36,6 @@ function ns.ResetTracking(full)
     ns.lastAuto=nil;ns.meleeSince=nil;ns.lastError=nil;ns.generation=ns.generation+1
     ns.actionSerial=(ns.actionSerial or 0)+1;ns.lastActionAt=nil;ns.lastActionKey=nil;ns.lastBurstAt=nil
     if ns.ClearRotation then ns.ClearRotation() end
-end
-local function CommitSpells(known,ids,uncertain,readable)
-    local mapChanged=false
-    for key,id in pairs(known) do if ns.known[key]~=id then mapChanged=true end end
-    for key,id in pairs(ns.known) do if known[key]~=id then mapChanged=true end end
-    ns.known=known;ns.ids=ids;ns.unknownSpells=uncertain;ns.scanDegraded=not readable
-    if mapChanged or ns.talentSwitchPending then ns.ResetTracking() end
-    ns.talentSwitchPending=nil;ns.scanCandidate=nil
-    if next(known) and not known.hawk and not uncertain.hawk then ns.ResetHawks(0) end
-end
-function ns.ResolvePendingScan()
-    local c=ns.scanCandidate
-    if ns.talentSwitchPending and c and (ns.enteringCombat==true or Call(InCombatLockdown)==true) then
-        -- Use the already sanitized positive map; never keep old-talent skills
-        -- or blank the entire fight while waiting for a protected rescan.
-        CommitSpells(c.known,c.ids,c.uncertain,false);ns.scanPending=true
-    end
-end
-function ns.ScanSpells(switch)
-    local now=Now()
-    if Call(InCombatLockdown)==true then ns.scanPending=true;return end
-    if switch and not ns.talentSwitchPending then ns.talentSwitchPending=true;ns.scanTries=0;if ns.ClearRotation then ns.ClearRotation() end end
-    local known,ids,uncertain={},{},{};local readable=true
-    for key,ranks in pairs(ns.spells) do
-        local learned={}
-        for _,id in ipairs(ranks) do
-            local yes=Call(IsPlayerSpell,id)
-            if type(yes)~="boolean" then yes=Call(C_SpellBook and C_SpellBook.IsSpellKnown,id) end
-            if type(yes)~="boolean" then readable=false;uncertain[key]=true end
-            if yes==true then learned[id]=true end
-        end
-        local id=ns.SelectRank(ranks,learned)
-        if id then known[key]=id;ids[id]=key end
-    end
-    if not next(known) then
-        -- A transient empty spellbook cannot prove a talent was unlearned.
-        readable=false;for key in pairs(ns.spells) do uncertain[key]=true end
-    end
-    ns.scanCandidate={known=known,ids=ids,uncertain=uncertain}
-    local changed=false
-    for key,id in pairs(known) do if ns.known[key]~=id then changed=true end end
-    for key in pairs(ns.known) do if not known[key] and not uncertain[key] then changed=true end end
-    ns.scanTries=(ns.scanTries or 0)+1
-    ns.scanPending=not readable;ns.scanComplete=readable and next(known)~=nil
-    if not readable and next(ns.known) and (changed or ns.talentSwitchPending) and ns.scanTries<3 then
-        ns.talentSwitchPending=true;ns.nextScan=now+.5;return
-    end
-    if readable or changed or ns.talentSwitchPending or not next(ns.known) or ns.scanTries>=3 then
-        CommitSpells(known,ids,uncertain,readable)
-    end
-    ns.nextScan=not readable and now+(ns.scanTries<3 and .5 or 5) or nil
-    if readable then ns.scanTries=0 end
-    if ns.ApplyUI then ns.ApplyUI() end
-    if ns.RefreshOptions then ns.RefreshOptions() end
-end
-function ns.Profile()
-    if ns.db.spec~="auto" then return ns.db.spec end
-    if ns.known.wrath then return "bm" end
-    if ns.known.strider then return "sv" end
-    if ns.known.sniper then return "mm" end
-    local u=ns.unknownSpells or {}
-    if u.wrath or u.strider or u.sniper then return "generic" end
-    return "bm"
 end
 -- Totem identities do not enter the cast-success byID map.
 local hawkIdentity={[1293248]=true,[1312639]=true}
@@ -582,222 +474,11 @@ local function ProbeRange(spells,keys)
     if any and no and not yes and not unknown then return false end
     return nil -- Conflicting explicit probes and unknown-only evidence are not a distance proof.
 end
-function ns.ResetTargets(hard)
-    ns.targetScan=nil
-    if hard~=false then ns.targetEstimate=ns.TargetEstimator and ns.TargetEstimator.New() or nil end
-end
--- Native Forever uses GetUnit/unitToken on the base. Some layouts
--- expose a legacy token on the unit frame. Read one token per plate.
-local function PlateUnit(plate)
-    if type(plate)~="table" or Call(Field(plate,"IsForbidden"),plate)==true then return end
-    local function Valid(v)
-        if type(v)=="string" and v:match("^nameplate%d+$") then return v end
-    end
-    local unit=Valid(Call(Field(plate,"GetUnit"),plate)) or Valid(Field(plate,"unitToken"))
-        or Valid(Field(plate,"namePlateUnitToken"))
-    if unit then return unit end
-    for _,key in ipairs({"UnitFrame","unitFrame"}) do
-        local child=Field(plate,key)
-        if type(child)=="table" and Call(Field(child,"IsForbidden"),child)~=true then
-            unit=Valid(Field(child,"namePlateUnitToken")) or Valid(Field(child,"unitToken"))
-                or Valid(Field(child,"unit")) or Valid(Field(child,"displayedUnit"))
-            if unit then return unit end
-        end
-    end
-end
-local function TargetScan(probes,checkIsolation)
-    local result={count=0,unknown=0,calls=0,code="plate",reason="未确认当前目标的姓名板"}
-    local plates=Call(C_NamePlate and C_NamePlate.GetNamePlates)
-    if type(plates)~="table" then result.reason="姓名板列表不可读";return result end
-    local size=Num(Call(function() return #plates end))
-    if not size or size<0 then result.reason="姓名板列表不可读";return result end
-    local units,seen={},{};local anchor
-    local targetPlate=Call(C_NamePlate.GetNamePlateForUnit,"target")
-    local matchedPlate=false
-    result.partial=size>80
-    for i=1,math.min(size,80) do
-        local plate=Field(plates,i)
-        local matches=type(plate)=="table" and rawequal(plate,targetPlate)
-        local unit=PlateUnit(plate)
-        if not unit then
-            result.partial=true;result.unknown=result.unknown+1
-            if matches then matchedPlate=true end
-        else
-            if not seen[unit] then seen[unit]=true;units[#units+1]=unit end
-            local same=Call(UnitIsUnit,unit,"target")
-            if same==true or (same==nil and matches) then anchor=unit end
-        end
-    end
-    if not anchor and matchedPlate then
-        -- Avoid double counting an alias when comparison itself is restricted.
-        anchor="target"
-        for i=#units,1,-1 do
-            if Call(UnitIsUnit,units[i],"target")~=false then table.remove(units,i) end
-        end
-    end
-    if not anchor then
-        if result.partial then result.reason="当前目标姓名板未确认，部分单位不可读" end
-        return result
-    end
-    local own={"player"};local team={}
-    if Call(UnitExists,"pet")==true then own[#own+1]="pet" end
-    local raid=Call(IsInRaid)
-    if raid==nil then result.partial=true end
-    if raid~=nil then
-        local prefix=raid and "raid" or "party"
-        for i=1,raid and 40 or 4 do
-            local unit=prefix..i;local exists=Call(UnitExists,unit)
-            if exists==true then
-                team[#team+1]=unit
-                if Call(UnitExists,prefix.."pet"..i)==true then team[#team+1]=prefix.."pet"..i end
-            elseif exists==nil then result.partial=true end
-        end
-    end
-    local checks={{UnitExists,true},{UnitIsDeadOrGhost,false},{UnitIsPlayer,false},{UnitAffectingCombat,true}}
-    local function Eligible(unit)
-        for _,probe in ipairs(checks) do
-            local value=Call(probe[1],unit)
-            if value==nil then return nil end
-            if value~=probe[2] then return false end
-        end
-        local attack=Call(UnitCanAttack,"player",unit)
-        if attack==false then return false end
-        if attack~=true then return nil end
-        local unknown=false
-        for _,id in ipairs(probes) do
-            local value=SpellAPI("IsSpellInRange",id,unit)
-            if value==true then return true end
-            if value~=false then unknown=true end
-        end
-        if unknown then return nil end
-        return false
-    end
-    local function Threat(unit,engagers)
-        local unknown=false
-        for _,who in ipairs(engagers) do
-            if result.calls>=512 then result.partial=true;return nil end
-            result.calls=result.calls+1
-            local value,readable=Call(UnitThreatSituation,who,unit)
-            if readable and type(value)=="number" and value>=0 and value<=3 and value==math.floor(value) then return true end
-            if not readable or value~=nil then unknown=true end
-        end
-        if unknown then return nil end
-        return false
-    end
-    -- A restricted threat result is not positive evidence. Require a
-    -- separately readable group victim, and share the threat-call budget.
-    local function Victim(unit)
-        local victim=unit.."target"
-        if result.calls>=512 then result.partial=true;return false end
-        result.calls=result.calls+1
-        local member=UnitPlayerOrPetInParty
-        if raid then member=UnitPlayerOrPetInRaid end
-        if Call(member,victim)==true then
-            result.victims=(result.victims or 0)+1;return true
-        end
-        for _,members in ipairs({own,team}) do
-            for _,who in ipairs(members) do
-                if result.calls>=512 then result.partial=true;return false end
-                result.calls=result.calls+1
-                if Call(UnitIsUnit,victim,who)==true then
-                    result.victims=(result.victims or 0)+1;return true
-                end
-            end
-        end
-        return false
-    end
-    if Eligible(anchor)~=true then result.code="range";result.reason="当前目标范围或交战状态未确认";return result end
-    local a=Threat(anchor,own)
-    if a~=true then
-        local other=Threat(anchor,team)
-        a=other==true or ((a==nil or other==nil) and Victim(anchor))
-    end
-    if a~=true then result.code="threat";result.reason="未确认当前目标与本队交战";return result end
-    result.count=1;result.valid=true;result.code="ok";result.reason="已确认交战目标（估算）"
-    local pending={}
-    -- First cover all player/pet engagements, so foreign raid combat cannot
-    -- consume the full budget before our own pack is considered.
-    for _,unit in ipairs(units) do
-        if unit~=anchor then
-            local eligible=Eligible(unit)
-            if eligible==true then
-                local ownThreat=Threat(unit,own)
-                if ownThreat==true then result.count=result.count+1
-                else pending[#pending+1]={unit=unit,unknown=ownThreat==nil} end
-            elseif eligible==nil then result.unknown=result.unknown+1 end
-            if result.count>=6 then return result end
-        end
-    end
-    for i,p in ipairs(pending) do
-        local threat=Threat(p.unit,team)
-        if threat==true or ((threat==nil or p.unknown) and Victim(p.unit)) then result.count=result.count+1
-        elseif threat==nil or p.unknown then result.unknown=result.unknown+1 end
-        if result.count>=6 then return result end
-        if result.calls>=512 then
-            result.partial=true;result.unknown=result.unknown+#pending-i;break
-        end
-    end
-    if checkIsolation and result.count==1 and not result.partial and result.unknown==0
-        and Call((C_CVar and C_CVar.GetCVarBool) or GetCVarBool,"nameplateShowEnemies")==true then
-        result.isolated=true
-        for _,unit in ipairs(units) do
-            if unit~=anchor and Call(UnitIsDeadOrGhost,unit)~=true and Call(UnitCanAttack,"player",unit)~=false then
-                result.isolated=false;break
-            end
-        end
-    end
-    return result
-end
-function ns.EffectiveTargets(s)
-    local mode=ns.singleLock and 1 or ns.db.targets
-    if mode~=0 then
-        ns.targetStatus={count=mode,effective=mode,code="manual",reason="手动"};return mode
-    end
-    local T=ns.TargetEstimator
-    if not T then ns.targetStatus={count=0,effective=1,reason="请完全退出并重启游戏，加载自动目标模块"};return 1 end
-    ns.targetEstimate=ns.targetEstimate or T.New()
-    if not s.inCombat or not s.playerAlive then ns.ResetTargets() end
-    if not s.inCombat or not s.target or s.targetInCombat~=true or s.scanBlocked or (s.ranged~=true and s.melee~=true) then
-        ns.targetScan=nil
-        local kept=T.Suspend(ns.targetEstimate,s.now)
-        -- A live target that is readably not fighting is not part of the pack.
-        local code=not s.inCombat and "idle" or s.scanBlocked and "scan" or not s.target and "notarget"
-            or s.targetInCombat==false and "unengaged" or s.targetInCombat~=true and "combat" or "range"
-        if code=="idle" or code=="scan" or code=="unengaged" then kept=1 end
-        local reason=not s.target and (s.targetReason or "目标无效") or not s.inCombat and "玩家未进入战斗"
-            or s.targetInCombat~=true and "目标交战未确认" or s.scanBlocked and "技能扫描中" or "目标射程未确认"
-        ns.targetStatus={count=0,effective=kept,code=code,reason=reason..(kept>1 and "，暂时保留上次数量" or "，回退单体")};return kept
-    end
-    local probes={};local ranged=ns.known.arcane or ns.known.auto
-    if ranged then probes[#probes+1]=ranged end
-    for _,key in ipairs({"raptor","mongoose","strider"}) do if ns.known[key] then probes[#probes+1]=ns.known[key] end end
-    local checkIsolation=false
-    local key=table.concat(probes,":")..(checkIsolation and ":isolated" or "");local c=ns.targetScan
-    if not c or c.key~=key or s.now<c.at or s.now-c.at>=.5 then
-        c=TargetScan(probes,checkIsolation);c.at=s.now;c.key=key;ns.targetScan=c
-        if c.valid then
-            c.effective,c.targetIsolated=T.Observe(ns.targetEstimate,s.now,c.count,c.isolated)
-            if c.effective<T.Category(c.count) then c.reason="等待连续确认" end
-        end
-    end
-    if not c.valid then
-        -- Asked on every refresh, not only on a new scan: the time limit is exact.
-        c.effective=T.Suspend(ns.targetEstimate,s.now)
-    end
-    s.targetIsolated=c.targetIsolated==true
-    ns.targetStatus=c
-    return c.effective
-end
-function ns.TargetStatusText()
-    local t=ns.targetStatus or {count=0,effective=1,reason="等待采样"}
-    return (ns.singleLock and "临时单体" or ns.db.targets==0 and "自动估算" or "手动").." / 确认 "..t.count..(t.count>=6 and "+" or "")
-        .." / 当前策略 "..t.effective.." / "..t.reason
-        ..((t.unknown or 0)>0 and " / 未确认 "..t.unknown or "")..(t.partial and " / 部分采样" or "")..(t.victims and " / 正在攻击本队 "..t.victims or "")
-end
 -- Creature type ID -> hunter tracking spell ID. Read the active build independently
 -- of the rotation profile, since MM and BM hunters can purchase Survival talents.
 local trackingSpells={[1]=1494,[2]=19879,[3]=19878,[4]=19880,[5]=19882,[6]=19884,[7]=19883}
 local trackingCache={}
+ns.trackingCache=trackingCache
 local function TalentConfig()
     local spec=C_SpecializationInfo
     local config
@@ -924,7 +605,8 @@ function ns.TrackingIcon(s)
 end
 local trackingTalentEvents={PLAYER_ENTERING_WORLD=true,PLAYER_TALENT_UPDATE=true,ACTIVE_TALENT_GROUP_CHANGED=true,
     CHARACTER_POINTS_CHANGED=true,SPELLS_CHANGED=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_LIST_UPDATED=true}
-function ns.Snapshot(observeSting)
+local nextIdleSample
+function ns.Snapshot(observeSting,periodic)
     local now=Now();local db=ns.db
     ns.ResolvePendingScan()
     ns.ReadHawkSlots()
@@ -934,7 +616,7 @@ function ns.Snapshot(observeSting)
     s.hawkPhase=ns.hawkState and ns.hawkState.phase
     s.hawkUnknown=not ns.known.hawk and ns.unknownSpells and ns.unknownSpells.hawk
     s.arcaneUnknown=not ns.known.arcane and ns.unknownSpells and ns.unknownSpells.arcane
-    s.scanBlocked=ns.talentSwitchPending==true;s.mmSniper=db.mmSniper
+    s.scanBlocked=ns.talentSwitchPending==true or (ns.retryBook~=nil and not next(ns.known));s.mmSniper=db.mmSniper
     s.generation=ns.generation;s.actionSerial=ns.actionSerial or 0
     s.lastActionAt=ns.lastActionAt;s.lastActionKey=ns.lastActionKey;s.lastBurstAt=ns.lastBurstAt
     s.selectionBlockedUntil=now
@@ -1029,7 +711,14 @@ function ns.Snapshot(observeSting)
     s.gcdEstimated=gcd.estimated
     s.gcd=gcd.active==true;s.gcdKnown=gcd.active~=nil;s.gcdStart=gcd.start;s.gcdRemaining=gcd.remaining;s.gcdDuration=gcdObject
     local showBurst=ns.BurstVisible(db,s) and s.playerAlive and not s.scanBlocked
-    for key,id in pairs(ns.known) do
+    -- Keep GCD, cast, target, aura and resource history live. Recheck the
+    -- full book once per second for cooldown corrections while resting.
+    local resting=periodic and exists==false and not s.inCombat and not s.casting
+        and not db.probe and not ns.preview and not showBurst
+    local skip=resting and nextIdleSample and now<nextIdleSample and now>=nextIdleSample-1
+    if not resting then nextIdleSample=nil
+    elseif not skip then nextIdleSample=now+1 end
+    for key,id in pairs(skip and {} or ns.known) do
         local toggle=ns.burstOption[key]
         if toggle and not (showBurst and db[toggle]) then
             s.spells[key]={id=id,burstReason="当前显示条件未满足"}
@@ -1093,180 +782,6 @@ function ns.Snapshot(observeSting)
     s.stingQuietReason=ns.StingQuietReason(now)
     return s
 end
-function ns.SpellName(key)
-    local id=ns.known[key] or (ns.spells[key] and ns.spells[key][1])
-    return (id and SpellAPI("GetSpellName",id)) or key or "等待"
-end
-function ns.SpellIcon(key)
-    local id=ns.known[key] or (ns.spells[key] and ns.spells[key][1])
-    return (id and SpellAPI("GetSpellTexture",id)) or 134400
-end
-function ns.DrawCooldown(frame,key)
-    local id=key and ns.known[key]
-    if id and C_Spell and C_Spell.GetSpellCooldownDuration and frame.SetCooldownFromDurationObject then
-        local object=SpellAPI("GetSpellCooldownDuration",id,false)
-        if object then
-            local ok=pcall(frame.SetCooldownFromDurationObject,frame,object)
-            if ok then return end
-        end
-    end
-    frame:Clear()
-end
--- Colour: a mask for the wait until the player can act. Grey: a countdown.
--- Returns whether anything was drawn.
-function ns.DrawMainCooldown(frame,key,s,out,preview)
-    local now=s.now or Now()
-    local shown,nativeNumbers=false,false
-    local function Timer(kind,start,duration)
-        if frame.hcfTimerKind~=kind or not frame.hcfTimerStart or math.abs(frame.hcfTimerStart+frame.hcfTimerSpan-start-duration)>.05 then
-            frame.hcfTimerKind=kind;frame.hcfTimerStart=start;frame.hcfTimerSpan=duration
-        end
-        return pcall(frame.SetCooldown,frame,frame.hcfTimerStart,frame.hcfTimerSpan)
-    end
-    local function Native(object)
-        frame.hcfTimerKind=nil
-        return object~=nil and frame.SetCooldownFromDurationObject~=nil
-            and pcall(frame.SetCooldownFromDurationObject,frame,object)
-    end
-    local p=s.spells and s.spells[key]
-    if preview then shown=Timer("preview",now,2)
-    elseif out.grey then
-        if type(out.remaining)=="number" and out.remaining>0 then shown=Timer("grey:"..key,now,out.remaining)
-        else
-            shown=Native(p and p.ownDuration) or Native(SpellAPI("GetSpellCooldownDuration",ns.known[key],false))
-            nativeNumbers=shown
-        end
-    elseif out.mask=="cast" and out.maskStart and out.maskDuration and out.maskDuration>0 then
-        shown=Timer("cast",out.maskStart,out.maskDuration)
-    elseif out.mask=="gcd" then
-        -- The addon's own timing first: it is what decided the icon.
-        if out.maskStart and out.maskDuration and out.maskDuration>0 then shown=Timer("gcd",out.maskStart,out.maskDuration)
-        elseif frame.hcfTimerKind=="gcd" and frame.hcfTimerStart and frame.hcfTimerStart+frame.hcfTimerSpan>now then
-            shown=true -- a sweep already running is left alone when one refresh lacks the timing
-        else shown=Native(s.gcdDuration) end
-    elseif out.mask=="own" and out.maskStart and out.maskDuration and out.maskDuration>0 then
-        shown=Timer("own:"..key,out.maskStart,out.maskDuration)
-    elseif out.mask=="spell" then
-        shown=Native(SpellAPI("GetSpellCooldownDuration",ns.known[key],false))
-    else frame.hcfTimerKind=nil end
-    if not shown then frame:Clear() end
-    frame:SetHideCountdownNumbers(not (nativeNumbers and ns.db.previewNumbers and not (ns.db.cueLabels and ns.db.mainSize<44)))
-    return shown
-end
-function ns.SavePosition(x,y)
-    ns.db.x=x;ns.db.y=y
-end
-function ns.LayoutLockedByCombat() return ns.enteringCombat==true or Call(InCombatLockdown)~=false end
-local function Say(text) print("|cff75c9ffHunterCue:|r "..text) end
-function ns.HawkStatus()
-    if not ns.HawkTracker then Say("请完全退出并重启游戏，加载新版雄鹰模块。");return end
-    local t=ns.hawkState;if not t then return end
-    Say("雄鹰阶段："..(t.phase==nil and "未知，等待实际施放或消失确认" or t.phase==2 and "下一发奥术" or "下一发雄鹰").." / "..t.reason)
-    for i,h in ipairs(t.records) do Say("鹰 "..i.."："..h.source.." / "..string.format("%.1f",math.max(0,h.expires-Now())).." 秒 / 槽 "..(h.slot or "未知")) end
-end
-local function Yes(v)
-    if v==nil then return "未知" end
-    return v and "是" or "否"
-end
-local function Clocks(s)
-    return "公共冷却 "..(s.gcdKnown and (s.gcd and "进行中" or "已结束") or "未知")
-        .." / 施法中 "..Yes(s.casting).." / 移动 "..Yes(s.moving)
-end
-local function ShotText(s,key)
-    local p=s.spells[key]
-    if not p then return ns.SpellName(key).." 未学或未识别" end
-    local cd=p.combinedActive==nil and "未知" or p.combinedActive and "进行中" or "已结束"
-    return ns.SpellName(key).." / 射程内 "..Yes(p.range).." / 可用 "..Yes(p.usable).." / 蓝量不足 "..Yes(p.oom)
-        .." / 自身冷却结束 "..Yes(p.ownClear)..(type(p.remaining)=="number" and string.format("（剩 %.1f 秒）",p.remaining) or "")
-        .." / 含公共冷却 "..cd..(p.instant~=nil and (" / 瞬发 "..Yes(p.instant)) or "")
-end
-function ns.Command(message)
-    if not ns.db then Say("需要 Forever 客户端上的猎人角色。");return end
-    local cmd,arg=message:lower():match("^%s*(%S*)%s*(.-)%s*$")
-    if cmd=="" or cmd=="config" or cmd=="options" then
-        if ns.LayoutLockedByCombat() then Say("请脱战后打开设置。");return end
-        if ns.OpenOptions then ns.OpenOptions() end;return
-    elseif cmd=="toggle" then HunterCueForever_ToggleSingle();return
-    elseif cmd=="buffs" then ns.CheckPrep(true);return
-    elseif cmd=="probe" then
-        if ns.ProbeReport then for _,line in ipairs(ns.ProbeReport()) do Say(line) end end
-        return
-    elseif cmd=="mode" or cmd=="weave" or cmd=="traps" or cmd=="stable" or cmd=="sample" then
-        Say("该选项已在 2.0 移除。");return
-    elseif cmd=="spec" and ns.specNames[arg] then ns.db.spec=arg;ns.ResetTracking()
-    elseif cmd=="targets" and arg=="next" then ns.db.targets=({[0]=1,[1]=3,[3]=6,[6]=0})[ns.db.targets];ns.ResetTargets()
-    elseif cmd=="targets" and arg=="auto" then ns.db.targets=0;ns.ResetTargets()
-    elseif cmd=="targets" and (arg=="1" or arg=="3" or arg=="6") then ns.db.targets=tonumber(arg);ns.ResetTargets()
-    elseif cmd=="burst" and (arg=="on" or arg=="off") then
-        if ns.db.joint and ns.LayoutLockedByCombat() then Say("统一布局请在脱战后调整爆发栏");return end
-        ns.db.cooldowns=arg=="on"
-    elseif cmd=="volley" and (arg=="on" or arg=="off") then ns.db.aoeVolley=arg=="on"
-    elseif cmd=="show" then ns.db.enabled=true
-    elseif cmd=="hide" then ns.db.enabled=false
-    elseif cmd=="lock" then
-        if ns.LayoutLockedByCombat() then Say("请脱战后调整布局。");return end
-        ns.db.locked=not ns.db.locked
-    elseif cmd=="reset" then
-        if ns.LayoutLockedByCombat() then Say("请脱战后重置。");return end
-        ns.OpenOptions();ns.resetArmed=true;ns.RefreshOptions();return
-    elseif cmd=="scale" then
-        Say("请用 /hcf 设置里的主图标/爆发图标大小，现已独立调整。");return
-    elseif cmd=="pos" then
-        local x,y=arg:match("^([+-]?%d+)%s+([+-]?%d+)$")
-        if not ns.LayoutLockedByCombat() and x and y and math.abs(tonumber(x))<=4000 and math.abs(tonumber(y))<=4000 then ns.SavePosition(tonumber(x),tonumber(y)) end
-    elseif cmd=="hawks" then ns.ReadHawkSlots(nil,true);ns.HawkStatus();return
-    elseif cmd=="status" then
-        local s=ns.Snapshot();local count=0;for _ in pairs(ns.known) do count=count+1 end
-        Say(ns.version.." / "..(ns.specNames[s.spec] or "通用").." / 已学技能组 "..count)
-        Say(ns.TargetStatusText())
-        Say(Clocks(s))
-        if not s.target then Say(s.targetReason.."，当前射程无法判断") end
-        if ns.ManaStatus then Say("团本补蓝 "..ns.ManaStatus()) end
-        local mark=ns.MarkCue(s)
-        Say("印记 "..(mark=="missing" and "缺失" or mark=="soon" and "将到期" or "无提醒")
-            ..(s.mark==nil and " / 减益与目标身份均不可读" or s.markEstimated and " / 按施放与读取记录" or " / 按目标减益"))
-        if s.target then
-            for _,key in ipairs(ns.RotationOrder(s)) do Say(ShotText(s,key)) end
-        end
-        Say("毒蛇补放提醒："..(s.stingQuietReason or "按原有目标条件判断"))
-        Say("强化追踪："..(not ns.db.trackingReminder and "提醒已关闭" or not s.target and "没有有效目标"
-            or s.nativeTrackingIcons and "目标类型受限，已交给原生控件显示"
-            or s.trackingIcon and ("请开启 "..(SpellAPI("GetSpellName",trackingCache.spell) or "对应追踪"))
-            or not trackingCache.talented and "天赋未确认" or "当前无需提醒或追踪信息不可读")
-            ..(ns.db.joint and " / 位于主图标上方" or " / 位于主图标"..(ns.db.trackingSide=="left" and "左侧" or "右侧").."（屏幕边缘可换侧）"))
-        if s.target then
-            local memo={};for k,v in pairs(ns.RotationState()) do memo[k]=v end
-            if memo.pin then local pin={};for k,v in pairs(memo.pin) do pin[k]=v end;memo.pin=pin end
-            memo.usable={};for k,v in pairs(ns.RotationState().usable or {}) do memo.usable[k]=v end
-            local nextAction=ns.Rotate(s,memo)
-            Say("下一技能："..(nextAction.key and ns.SpellName(nextAction.key) or nextAction.text or "无")
-                ..(nextAction.key and (nextAction.grey and " / 灰色" or " / 彩色") or "")
-                ..(nextAction.remaining and string.format(" / 还需 %.1f 秒",nextAction.remaining) or "")
-                ..(nextAction.mask and " / 遮罩 "..nextAction.mask or ""))
-        end
-        ns.HawkStatus()
-        if ns.scanDegraded then Say("技能扫描部分受限：仅使用确认已学技能；可手动选择专精。") end
-        Say("蓝量:"..(s.mana and "可读" or "受限").." 回蓝:"..(s.regen and "可读" or "受限")
-            .." 技能状态:"..(s.readiness and "可读" or "不可读").." 射程:"..(s.ranged==nil and "未知" or "可读")
-            .." 钉刺:"..(s.sting==nil and "未知" or s.stingEstimated and "估算" or "可读"))
-        for _,key in ipairs(ns.burstOrder) do
-            local p=s.spells[key]
-            if p then Say(ns.SpellName(key).."："..(p.burstReason or "未知")
-                ..(key=="wrath" and not s.pet and " / 无存活宠物" or "")) end
-        end
-        if #ns.missingEvents>0 then Say("未注册事件："..table.concat(ns.missingEvents,", ")) end
-        if ns.lastError then Say("最近一次状态/界面更新失败；请 /reload 后再次检查。");end
-        return
-    else
-        Say("/hcf 打开设置；/hcf spec auto|bm|mm|sv · targets auto|1|3|6|next · volley on|off · burst on|off")
-        Say("/hcf toggle 切换单体锁定 · /hcf buffs 检查团本增益")
-        Say("/hcf show|hide|lock|reset|status|probe · pos x y · /hcf help 查看命令")
-        return
-    end
-    if cmd=="targets" then ns.singleLock=nil;ns.ClearRotation();ns.Snapshot();Say(ns.TargetStatusText()) end
-    if ns.ApplyUI then ns.ApplyUI() end
-    if ns.RefreshOptions then ns.RefreshOptions() end
-end
 local events=CreateFrame("Frame")
 ns.events=events
 ns.missingEvents={}
@@ -1308,6 +823,11 @@ local function Event(_,event,...)
         return
     end
     if not ns.db then return end
+    if ns.TraceBoundary and ns.db.probe and (event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD"
+        or event=="PLAYER_LOGOUT" or event=="ACTIVE_TALENT_GROUP_CHANGED" or event=="PLAYER_DEAD") then
+        pcall(ns.TraceBoundary,event,Now())
+    end
+    if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then ns.refreshShot=true end
     if event=="PLAYER_TARGET_CHANGED" or event=="UNIT_SPELLCAST_SUCCEEDED" or event=="UNIT_SPELLCAST_START"
         or event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_INTERRUPTED" then ns.refreshShot=true end
     if event=="PLAYER_DEAD" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
@@ -1370,7 +890,7 @@ local function Event(_,event,...)
         local initial,reloading=...;initial=ns.Clean(initial);reloading=ns.Clean(reloading)
         if initial==true and reloading~=true then ns.ResetHawks(0) end
         ns.ResetTracking();ns.ScanSpells();ns.ReadHawkSlots(nil,true)
-    elseif event=="ACTIVE_TALENT_GROUP_CHANGED" or event=="PLAYER_TALENT_UPDATE" then ns.ScanSpells(true)
+    elseif event=="ACTIVE_TALENT_GROUP_CHANGED" or event=="PLAYER_TALENT_UPDATE" then ns.ScanSpells(true,event=="ACTIVE_TALENT_GROUP_CHANGED")
     elseif event=="SPELLS_CHANGED" or event=="PLAYER_TALENT_UPDATE" or event=="CHARACTER_POINTS_CHANGED"
         or (event=="PLAYER_REGEN_ENABLED" and ns.scanPending) then ns.ScanSpells() end
     if event=="PLAYER_REGEN_ENABLED" and ns.db.joint and ns.ApplyUI then ns.ApplyUI() end
@@ -1391,13 +911,14 @@ events:SetScript("OnUpdate",function(_,elapsed)
         if ns.layoutRefreshPending or locked~=ns.lastLayoutLock then
             ns.layoutRefreshPending=nil;ns.lastLayoutLock=locked;if ns.RefreshOptions then ns.RefreshOptions() end
         end
-        if ns.nextScan and Now()>=ns.nextScan and not locked then ns.ScanSpells() end
-        local s=ns.Snapshot(true);local out=ns.Rotate(s)
+        if ns.retryBook and Now()>=ns.retryBook then ns.ScanSpells(nil,nil,true)
+        elseif ns.nextScan and Now()>=ns.nextScan and not locked then ns.ScanSpells() end
+        local s=ns.Snapshot(true,true);local out=ns.Rotate(s)
         -- Turn grey into colour on time instead of at the next 0.1 s tick.
         if out.grey and out.remaining and out.remaining>0 then nextShotCheck=s.now+out.remaining end
-        ns.UpdateUI(s,out)
+        ns.UpdateUI(s,out,true)
         if ns.ProbeTick then pcall(ns.ProbeTick,s) end
-        if ns.TraceIcon then pcall(ns.TraceIcon,s,out) end
+        if ns.TraceIcon then pcall(ns.TraceIcon,s,out,ns.lastDisplayReason) end
     end)
     if not ok then ns.ClearRotation();ns.lastError=true;if ns.ShowError then ns.ShowError() end end
 end)
