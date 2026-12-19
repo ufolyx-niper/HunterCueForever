@@ -1289,6 +1289,7 @@ local function Event(_,event,...)
         ns.hawks=ns.hawkState and ns.hawkState.records or {};ns.ScanSpells();ns.ReadHawkSlots(nil,true)
         if ns.CreateUI then ns.CreateUI() end
         if ns.InitSting then ns.InitSting() end
+        if ns.InitPrep then pcall(ns.InitPrep) end
         if ns.InitTrueshot then pcall(ns.InitTrueshot) end
         if ns.InitHawkBars then pcall(ns.InitHawkBars) end
         if ns.InitSwingBar then pcall(ns.InitSwingBar) end

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "2.4.0"
+ns.version = "2.5.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -27,7 +27,10 @@ ns.futureKeys={"hawk","arcane","aimed","sniper","multi","volley"}
 ns.family = {hawk={"hawk","arcane"}, arcane={"hawk","arcane"},
     aimed={"aimed","multi"}, multi={"aimed","multi"},
     immolation={"immolation","explosive"}, explosive={"immolation","explosive"}}
-ns.defaults = {rangeAlert=true,rangeStyle="arrows",rangeSound=false,swingSound=false,prepCheck=true,checkMongoose=true,checkFood=true,checkMight=true,checkAir=true,
+ns.defaults = {rangeAlert=true,rangeStyle="arrows",rangeSound=false,swingSound=false,prepCheck=true,
+    prepPanel=true,airCombat=true,airGlow=true,prepX=-245,prepY=-70,airSize=40,prepSize=34,
+    checkCarrot=true,checkEmpty=true,checkOil=true,checkFlask=true,checkScorp=false,
+    checkKings=true,checkWild=true,checkPack=true,foodKind="either",checkMongoose=true,checkFood=true,checkMight=true,checkAir=true,
     aoeVolley=false,probe=true,manaPotion=true,manaRune=true,runeFirst="demon",runeHealth=80,manaSize=36,manaGap=10,spec="auto", targets=0, cooldowns=true,
     trackingReminder=true,trackingSize=28,trackingSide="right",previewNumbers=true,previewFontSize=22,
     mmSniper=true, enabled=true, locked=false, x=36, y=-80,
@@ -43,6 +46,8 @@ ns.defaults = {rangeAlert=true,rangeStyle="arrows",rangeSound=false,swingSound=f
     stingRefreshTime=10,stingOpening=true,stingOpeningHealth=5000,stingSkipElementals=false,auxiliaryLayoutVersion=0}
 ns.optionBounds={mainSize={24,160},burstSize={12,96},burstSpacing={0,40},rowGap={0,80},x={-4000,4000},y={-4000,4000}}
 ns.optionBounds.stingX={-4000,4000};ns.optionBounds.stingY={-4000,4000};ns.optionBounds.stingSize={16,128}
+ns.optionBounds.prepX={-4000,4000};ns.optionBounds.prepY={-4000,4000}
+ns.optionBounds.airSize={20,80};ns.optionBounds.prepSize={20,52}
 ns.optionBounds.trueshotX={-4000,4000};ns.optionBounds.trueshotY={-4000,4000};ns.optionBounds.trueshotSize={16,128}
 ns.optionBounds.hawkX={-4000,4000};ns.optionBounds.hawkY={-4000,4000};ns.optionBounds.hawkWidth={80,400};ns.optionBounds.hawkHeight={3,40};ns.optionBounds.hawkFont={8,24}
 ns.optionBounds.swingX={-4000,4000};ns.optionBounds.swingY={-4000,4000};ns.optionBounds.swingWidth={80,400};ns.optionBounds.swingHeight={3,40};ns.optionBounds.swingFont={8,24}
@@ -52,8 +57,8 @@ ns.optionBounds.manaSize={24,72};ns.optionBounds.manaGap={0,80};ns.optionBounds.
 ns.optionBounds.markLead={0,15}
 ns.optionBounds.trackingSize={16,64}
 ns.optionBounds.previewFontSize={10,48}
-ns.layoutKeys={"manaSize","manaGap","x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide","trueshotX","trueshotY","trueshotSize","hawkX","hawkY","hawkWidth","hawkHeight","hawkFont","swingX","swingY","swingWidth","swingHeight","swingFont"}
-ns.positionKeys={x=true,y=true,stingX=true,stingY=true,trueshotX=true,trueshotY=true,hawkX=true,hawkY=true,swingX=true,swingY=true,burstX=true,burstY=true}
+ns.layoutKeys={"prepX","prepY","prepSize","airSize","manaSize","manaGap","x","y","mainSize","burstSize","burstSpacing","rowGap","stingX","stingY","stingSize","burstX","burstY","burstDirection","previewFontSize","trackingSize","trackingSide","trueshotX","trueshotY","trueshotSize","hawkX","hawkY","hawkWidth","hawkHeight","hawkFont","swingX","swingY","swingWidth","swingHeight","swingFont"}
+ns.positionKeys={prepX=true,prepY=true,x=true,y=true,stingX=true,stingY=true,trueshotX=true,trueshotY=true,hawkX=true,hawkY=true,swingX=true,swingY=true,burstX=true,burstY=true}
 for i,key in ipairs(ns.reminderOrder) do
     for _,axis in ipairs({"X","Y"}) do
         local field=key..axis
@@ -70,6 +75,9 @@ function ns.Settings(raw)
     for k,v in pairs(ns.defaults) do
         if type(raw[k])==type(v) then out[k]=raw[k] else out[k]=v end
     end
+    if out.foodKind~="agi" and out.foodKind~="crit" then out.foodKind="either" end
+    if raw.airCombat==nil and raw.checkAir==false then out.airCombat=false end
+    if raw.prepPanel==nil and raw.prepCheck==false then out.prepPanel=false end
     if out.rangeStyle~="frame" and out.rangeStyle~="words" then out.rangeStyle="arrows" end
     if out.runeFirst~="dark" then out.runeFirst="demon" end
     if not ns.specNames[out.spec] then out.spec="auto" end

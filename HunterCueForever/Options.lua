@@ -7,9 +7,9 @@ local _,ns=...
 local S=ns.Skin
 local C=S.C
 
-local enums={rangeStyle={"arrows","frame","words"},runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},targets={0,1,3,6},visibility={"always","target","combat"},
+local enums={foodKind={"either","agi","crit"},rangeStyle={"arrows","frame","words"},runeFirst={"demon","dark"},spec={"auto","bm","mm","sv"},targets={0,1,3,6},visibility={"always","target","combat"},
     markReminder={"off","priority","all"},trackingSide={"right","left"},burstDirection={"right","left"}}
-local labels={
+local labels={foodKind={either="敏捷或暴击",agi="仅敏捷",crit="仅暴击"},
     rangeStyle={arrows="红框＋方向箭头",frame="仅红框",words="红框＋英文短词"},
     runeFirst={demon="恶魔符文",dark="黑暗符文"},
     spec={auto="自动识别",bm="兽王",mm="射击",sv="生存"},
@@ -20,7 +20,7 @@ local labels={
     burstDirection={right="向右展开",left="向左展开"},
 }
 ns.optionEnums=enums
-local layoutFields={hawkWidth=true,hawkHeight=true,hawkFont=true,swingWidth=true,swingHeight=true,swingFont=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
+local layoutFields={prepSize=true,airSize=true,hawkWidth=true,hawkHeight=true,hawkFont=true,swingWidth=true,swingHeight=true,swingFont=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
 local internalKeys={layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
 
@@ -361,13 +361,31 @@ local function buildRotation(pg)
 end
 
 local function buildReminders(pg)
-    local cd=pg.section("团本增益")
-    addToggle(cd,"prepCheck","脱战就位确认时在本地聊天栏提醒")
-    addNote(cd,"/hcf buffs 可手动检查以下项目。风之优雅只在本次已检测到覆盖且同组萨满仍在时提醒。")
+    local cd=pg.section("团本战斗")
+    addToggle(cd,"airCombat","缺少风之优雅时显示图标（含小怪）")
+    addToggle(cd,"airGlow","风之优雅图标发光")
+    addSlider(cd,"airSize","风之优雅图标大小",20,80,"%d px",true)
+    addNote(cd,"团内有在线且存活的萨满时检查。图标表示未受益，可能是走出范围或没有放图腾。")
+    cd=pg.section("开怪准备")
+    addToggle(cd,"prepPanel","脱战时用图标显示缺项")
+    addSlider(cd,"prepSize","准备图标大小",20,52,"%d px",true)
+    addNote(cd,"红框为饰品，金框为消耗品，蓝框为团队增益。鼠标悬停可查看名称。")
+    addToggle(cd,"prepCheck","就位确认时在本地聊天栏提醒")
+    addNote(cd,"输入 /hcf buffs 手动检查。战斗图标和脱战图标栏共用位置，在「外观与位置」中拖动预览。")
+    addToggle(cd,"checkCarrot","下马后检查棍子上的胡萝卜")
+    addToggle(cd,"checkEmpty","检查空饰品栏")
     addToggle(cd,"checkMongoose","猫鼬药剂")
-    addToggle(cd,"checkFood","食物增益（1248420）")
+    addToggle(cd,"checkFood","食物增益")
+    addDropdown(cd,"foodKind","食物类型",false,function() return ns.db.checkFood end)
     addToggle(cd,"checkMight","魂能之击")
-    addToggle(cd,"checkAir","风之优雅覆盖")
+    addToggle(cd,"checkFlask","精炼智慧合剂")
+    addToggle(cd,"checkOil","主手法力之油")
+    addToggle(cd,"checkScorp","蝎粉（厚甲蝎之击）")
+    addToggle(cd,"checkAir","脱战检查风之优雅")
+    addToggle(cd,"checkWild","野性印记或野性赐福")
+    addToggle(cd,"checkKings","王者祝福")
+    addToggle(cd,"checkPack","兽群领袖")
+    addNote(cd,"王者祝福和兽群领袖仅在本团脱战时获得过才检查。无法确认的项目可用 /hcf buffs 查看。")
     cd=pg.section("爆发")
     addToggle(cd,"cooldowns","显示爆发提醒")
     local burstText={berserking="狂暴",rapid="急速射击",wrath="狂野怒火"}

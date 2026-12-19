@@ -149,6 +149,7 @@ local function Render()
     if not root then return end
     if ns.RefreshEditControls then ns.RefreshEditControls() end
     if ns.UpdateStingPreview then ns.UpdateStingPreview() end
+    if ns.UpdatePrepPreview then ns.UpdatePrepPreview() end
     if ns.UpdateTrueshotPreview then ns.UpdateTrueshotPreview() end
     if ns.UpdateHawkBars then ns.UpdateHawkBars() end
     if ns.RefreshSwingBar then ns.RefreshSwingBar() end
@@ -324,6 +325,7 @@ function ns.ApplyUI()
         end
     end
     if ns.ApplySting then ns.ApplySting() end
+    if ns.ApplyPrep then ns.ApplyPrep() end
     if ns.ApplyTrueshot then ns.ApplyTrueshot() end
     if ns.ApplyHawkBars then ns.ApplyHawkBars() end
     if ns.ApplySwingBar then ns.ApplySwingBar() end
@@ -336,6 +338,7 @@ end
 function ns.EndPreview()
     ns.preview=false;AbortDrag()
     if ns.StopStingDrag then ns.StopStingDrag(false) end
+    if ns.StopPrepDrag then ns.StopPrepDrag(false) end
     if ns.StopTrueshotDrag then ns.StopTrueshotDrag(false) end
     if ns.StopHawkDrag then ns.StopHawkDrag(false) end
     if ns.StopSwingDrag then ns.StopSwingDrag(false) end
@@ -345,6 +348,7 @@ function ns.FinishPreview()
     if ns.dragging then root:GetScript("OnDragStop")(root) end
     if ns.groupDragging then group:GetScript("OnDragStop")(group) end
     if ns.StopStingDrag then ns.StopStingDrag(true) end
+    if ns.StopPrepDrag then ns.StopPrepDrag(true) end
     if ns.StopTrueshotDrag then ns.StopTrueshotDrag(true) end
     if ns.StopHawkDrag then ns.StopHawkDrag(true) end
     if ns.StopSwingDrag then ns.StopSwingDrag(true) end

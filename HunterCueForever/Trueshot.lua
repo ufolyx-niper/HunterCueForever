@@ -5,6 +5,34 @@
 -- decided by the game's own aura container (the same mechanism as the sting
 -- monitor): the addon never reads the player's buffs.
 local _, ns = ...
+function ns.BuildMissingAura(root, key, ids, ICON_SIZE, GLOW_PAD)
+    local ask
+    -- One invisible element: 1 px wide while the aura is missing, the full
+    -- padded width while it is present. The clip frame hangs off its right
+    -- edge, so the reminder inside is visible only while the aura is missing.
+    local indicator = CreateFrame("AuraContainer", nil, root, "CustomAuraContainerTemplate")
+    indicator:SetPoint("TOPLEFT", root, "TOPLEFT", -GLOW_PAD, GLOW_PAD)
+    indicator:AddAuraGroup(key, "HELPFUL", {
+        candidateFilters = { includeSpellIDs = ids },
+        maxFrameCount = 1,
+        layout = { elementWidth = ICON_SIZE + 2 * GLOW_PAD + 1, elementHeight = ICON_SIZE + 2 * GLOW_PAD },
+        initializeFrame = function(button)
+            button:SetSize(ICON_SIZE + 2 * GLOW_PAD + 1, ICON_SIZE + 2 * GLOW_PAD)
+            button:SetMouseClickEnabled(false)
+            if button.SetMouseMotionEnabled then button:SetMouseMotionEnabled(false) else button:EnableMouseMotion(false) end
+        end,
+    })
+    indicator:SetUnit("player")
+    indicator:SetEnabled(true)
+    local clip = CreateFrame("Frame", nil, root, "DisableUntrustedLayoutScriptsTemplate")
+    clip:SetFrameLevel(root:GetFrameLevel() + 1)
+    clip:SetClipsChildren(true)
+    clip:SetPoint("TOPLEFT", indicator, "TOPRIGHT", -1, 0)
+    clip:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", GLOW_PAD, -GLOW_PAD)
+    ask = CreateFrame("Frame", nil, clip, "DisableUntrustedLayoutScriptsTemplate")
+    ask:SetAllPoints(root)
+    return ask, indicator
+end
 function ns.InitTrueshot()
 if ns.trueshotAnchor then return end
 
@@ -15,7 +43,6 @@ local SPELL_ICON = "Interface\\Icons\\Ability_TrueShot"
 local RANKS = {1299346, 1299348, 19506, 20905, 20906}
 local RANK_SET = {}
 for _, id in ipairs(RANKS) do RANK_SET[id] = true end
-local FILTER = "HELPFUL"
 local LAYOUT_TEMPLATE = "DisableUntrustedLayoutScriptsTemplate"
 
 local function IsSecret(value) return issecretvalue and issecretvalue(value) end
@@ -54,33 +81,9 @@ NewIcon(preview)
 ns.CreateGlow(preview, ns.db.trueshotSize)
 
 local function Build()
-    -- One invisible element: 1 px wide while the aura is missing, the full
-    -- padded width while it is present. The clip frame hangs off its right
-    -- edge, so the reminder inside is visible only while the aura is missing.
-    local indicator = CreateFrame("AuraContainer", nil, root, "CustomAuraContainerTemplate")
-    indicator:SetPoint("TOPLEFT", root, "TOPLEFT", -GLOW_PAD, GLOW_PAD)
-    indicator:AddAuraGroup("trueshot-missing", FILTER, {
-        candidateFilters = { includeSpellIDs = RANK_SET },
-        maxFrameCount = 1,
-        layout = { elementWidth = ICON_SIZE + 2 * GLOW_PAD + 1, elementHeight = ICON_SIZE + 2 * GLOW_PAD },
-        initializeFrame = function(button)
-            button:SetSize(ICON_SIZE + 2 * GLOW_PAD + 1, ICON_SIZE + 2 * GLOW_PAD)
-            button:SetMouseClickEnabled(false)
-            button:EnableMouseMotion(false)
-        end,
-    })
-    indicator:SetUnit("player")
-    indicator:SetEnabled(true)
-    local clip = CreateFrame("Frame", nil, root, LAYOUT_TEMPLATE)
-    clip:SetFrameLevel(root:GetFrameLevel() + 1)
-    clip:SetClipsChildren(true)
-    clip:SetPoint("TOPLEFT", indicator, "TOPRIGHT", -1, 0)
-    clip:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", GLOW_PAD, -GLOW_PAD)
-    ask = CreateFrame("Frame", nil, clip, LAYOUT_TEMPLATE)
-    ask:SetAllPoints(root)
+    ask, container = ns.BuildMissingAura(root, "trueshot-missing", RANK_SET, ICON_SIZE, GLOW_PAD)
     NewIcon(ask)
     ns.CreateGlow(ask, ICON_SIZE)
-    container = indicator
 end
 
 local function Known()
