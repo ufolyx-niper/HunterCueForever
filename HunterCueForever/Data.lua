@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local _, ns = ...
-ns.version = "2.5.0"
+ns.version = "2.6.0"
 -- Rank order is explicit. Spell IDs are facts checked against WoWSims Forever
 -- 00fecd9c spell_data_auto_gen.go; never sort by ID or localized rank text.
 ns.spells = {
@@ -68,6 +68,13 @@ for i,key in ipairs(ns.reminderOrder) do
         ns.layoutKeys[#ns.layoutKeys+1]=field
     end
 end
+ns.defaults.joint=false
+ns.defaults.jointScale=100
+ns.defaults.cueSpacing=6
+ns.optionBounds.jointScale={70,140}
+ns.optionBounds.cueSpacing={4,12}
+ns.layoutKeys[#ns.layoutKeys+1]="jointScale"
+ns.layoutKeys[#ns.layoutKeys+1]="cueSpacing"
 ns.specNames = {auto="自动", bm="兽王", mm="射击", sv="生存"}
 function ns.Settings(raw)
     local out = {}
@@ -123,6 +130,12 @@ function ns.Settings(raw)
     if raw.displayVersion~=2 and out.visibility=="always" then out.visibility="target" end
     out.displayVersion=2
     if out.visibility~="always" and out.visibility~="target" and out.visibility~="combat" then out.visibility="target" end
+    if type(raw.beforeJoint)=="table" then
+        out.beforeJoint={}
+        for k,v in pairs(raw.beforeJoint) do
+            if ns.defaults[k]~=nil and type(ns.defaults[k])==type(v) then out.beforeJoint[k]=v end
+        end
+    end
     return out
 end
 -- Timer bars: the text goes inside a bar that is tall enough for it, else below.
@@ -220,4 +233,76 @@ function ns.ShouldShow(db,state,preview)
 end
 function ns.SelectRank(ranks, learned)
     for i=#ranks,1,-1 do if learned[ranks[i]] then return ranks[i] end end
+end
+
+-- Positions use unscaled design offsets in the joint preset only. Legacy coordinates are untouched.
+local preset={x=118,y=44,mainSize=46,stingSize=34,trueshotSize=26,trackingSize=28,
+    manaSize=28,airSize=28,prepSize=26,prepX=130,prepY=255,burstSize=26,burstSpacing=6,
+    swingX=2,swingY=-60,swingWidth=154,swingHeight=6,swingFont=11,hawkWidth=94,hawkHeight=15,
+    hawkFont=11,previewFontSize=18,jointScale=100,cueSpacing=6,auxiliaryLayoutVersion=1,groupLayoutVersion=1}
+function ns.SelectJoint(d,on)
+    if on then
+        if not d.joint then
+            d.beforeJoint={iconLayoutVersion=1,displayVersion=2,layoutVersion=2}
+            for _,k in ipairs(ns.layoutKeys) do d.beforeJoint[k]=d[k] end
+            d.beforeJoint.groupLayoutVersion=d.groupLayoutVersion
+            d.beforeJoint.auxiliaryLayoutVersion=d.auxiliaryLayoutVersion
+        end
+        for k,v in pairs(preset) do d[k]=v end
+        d.joint=true
+    elseif d.joint then
+        local restored=ns.Settings(d.beforeJoint or {})
+        for _,k in ipairs(ns.layoutKeys) do d[k]=restored[k] end
+        d.groupLayoutVersion=restored.groupLayoutVersion
+        d.auxiliaryLayoutVersion=restored.auxiliaryLayoutVersion
+        d.joint=false;d.beforeJoint=nil
+    end
+end
+ns.trueshotRanks={1299346,1299348,19506,20905,20906}
+function ns.CueGeometry(d,w,h,slots)
+    local k=math.min(w/1920,h/1080)
+    if k<=0 then return end
+    local q=k*d.jointScale/100
+    local gap=d.cueSpacing
+    local top=math.max(d.manaSize,d.trackingSize,d.airSize)
+    local sub=math.max(d.burstSize,d.trueshotSize)
+    local dy=d.mainSize/2+top/2+gap+1
+    local by=d.mainSize/2+sub/2+gap+4
+    local track=d.trackingReminder
+    local mana=d.manaPotion or d.manaRune
+    local air=d.airCombat
+    local nx=(track and 1 or 0)+(mana and 1 or 0)+(air and 1 or 0)
+    local start=-(nx-1)*(top+gap)/2
+    local n=0
+    for _,key in ipairs(slots) do if key~="mark" then n=n+1 end end
+    local hasAura=d.trueshotReminder and ns.KnowsTrueshot and ns.KnowsTrueshot()
+    local count=n+(hasAura and 1 or 0)
+    local pitch=sub+gap
+    local hw=math.max(98,(count*pitch-gap)/2,(nx*(top+gap)-gap)/2,d.mainSize/2+gap+math.max(d.stingSize,34),d.hawkWidth-62)
+    local high=math.max(106,dy+top/2)
+    local low=by+sub/2+9+2*math.max(d.hawkHeight,d.hawkFont+3+d.hawkHeight)+3
+    local pad=12*k
+    q=math.min(q,(w-2*pad)/(2*hw),(h-2*pad)/(high+low))
+    local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
+    local x=clamp(d.x*k,-w/2+pad+hw*q,w/2-pad-hw*q)
+    local y=clamp(d.y*k,-h/2+pad+low*q,h/2-pad-high*q)
+    local function snap(v,vertical)
+        if not GetPhysicalScreenSize then return v end
+        local pw,ph=GetPhysicalScreenSize()
+        if vertical then pw=ph end
+        local extent=vertical and h or w
+        if type(pw)=="number" and pw>0 then return math.floor(v*pw/extent+.5)*extent/pw end
+        return v
+    end
+    return {x=snap(x),y=snap(y,true),k=k,q=q,top=dy,track=start,mana=start+(track and top+gap or 0),
+        air=-start,sting=-d.mainSize/2-gap-d.stingSize/2,mark=d.mainSize/2+gap+17,
+        burst=-by,first=-(count-1)*pitch/2,pitch=pitch,trueshot=(count-1)*pitch/2,
+        hawkY=-by-sub/2-9,hawkX=62-d.hawkWidth/2}
+end
+function ns.CuePlace(frame,dx,dy)
+    local p=ns.cue
+    if not p then frame:SetScale(1);return false end
+    frame:SetScale(p.q);frame:ClearAllPoints()
+    frame:SetPoint("CENTER",UIParent,"CENTER",p.x/p.q+dx,p.y/p.q+dy)
+    return true
 end

@@ -158,7 +158,7 @@ local function Render()
     root:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
     root:SetShown(visible)
     group:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
-    group:SetShown(visible and #slots>0);group:EnableMouse(preview)
+    group:SetShown(visible and #slots>0);group:EnableMouse(preview and not ns.cue)
     root:EnableMouse(preview)
     local warning,bright=ns.DistanceWarning(lastState,visible and not preview)
     ns.shownDistance=warning
@@ -180,6 +180,9 @@ local function Render()
     for _,edge in ipairs(ns.rangeEdges) do
         edge:SetShown(warning~=nil)
         if warning then edge:SetColorTexture(1,bright and .76 or .06,bright and .36 or .03,1) end
+    end
+    if ns.jointEdges then
+        for _,edge in ipairs(ns.jointEdges) do edge:SetShown(ns.cue~=nil and key~=nil and not warning) end
     end
     ns.singleBadge:SetShown(visible and ns.singleLock==true and key~=nil and not preview)
     if word and style=="words" then ns.rangeText:SetText(word) end
@@ -250,16 +253,23 @@ local function Render()
 end
 function ns.ApplyUI()
     if not root then return end
+    if ns.LayoutLockedByCombat() and ns.cue then ns.layoutRefreshPending=true;return end
     ns.MigrateGroup()
+    slots=ns.ReminderSlots(ns.db,ns.known or {})
+    local p=ns.db.joint and ns.CueGeometry(ns.db,UIParent:GetWidth(),UIParent:GetHeight(),slots) or nil
+    if ns.db.joint and not p then return end
+    ns.cue=p
     layout=ns.IconLayout(ns.db,0);ns.hudLayout=layout
     root:SetSize(layout.width,layout.height)
     local x,y,fit,ax,ay=ns.LayoutGeometry(ns.db,UIParent:GetWidth(),UIParent:GetHeight(),layout)
+    if p then x,y,fit,ax,ay=p.x,p.y,p.q,p.x/p.q,p.y/p.q end
     ns.appliedX=x;ns.appliedY=y;ns.appliedScale=fit
     if not ns.dragging then root:SetScale(fit);root:ClearAllPoints();root:SetPoint("CENTER",UIParent,"CENTER",ax,ay) end
     mainButton:SetSize(ns.db.mainSize,ns.db.mainSize);mainButton:ClearAllPoints()
     mainButton:SetPoint("TOPLEFT",root,"TOPLEFT",layout.mainX,0)
     -- Reserve the mana slot above the band; at the top edge avoid the burst row.
     local size=ns.db.mainSize
+    for i,t in ipairs(ns.jointEdges) do t:SetSize(i<3 and size or 1,i<3 and 1 or size) end
     local font=math.max(12,math.min(24,math.floor(size*.29)))
     local style=RangeStyle()
     local scale=math.max(.8,math.min(1.6,size/56))
@@ -285,7 +295,9 @@ function ns.ApplyUI()
     local gap=math.max(ns.db.manaGap,(height+7)*fit)
     local need=(ns.db.manaPotion or ns.db.manaRune) and gap+ns.db.manaSize or (height+4)*fit
     ns.rangeManaGap=nil
-    if space>=need then
+    if p then
+        ns.rangeHolder:SetPoint("CENTER",mainButton,"CENTER",-84,86)
+    elseif space>=need then
         ns.rangeHolder:SetPoint("BOTTOM",mainButton,"TOP",shift,3)
         if style~="frame" then ns.rangeManaGap=gap end
     else
@@ -297,7 +309,8 @@ function ns.ApplyUI()
         ns.rangeHolder:SetPoint(left and "RIGHT" or "LEFT",mainButton,left and "LEFT" or "RIGHT",left and -pad or pad,0)
     end
     trackingIcon:SetSize(ns.db.trackingSize,ns.db.trackingSize);trackingIcon:ClearAllPoints()
-    if side=="right" then trackingIcon:SetPoint("LEFT",mainButton,"RIGHT",4,0)
+    if p then trackingIcon:SetPoint("CENTER",mainButton,"CENTER",p.track,p.top)
+    elseif side=="right" then trackingIcon:SetPoint("LEFT",mainButton,"RIGHT",4,0)
     else trackingIcon:SetPoint("RIGHT",mainButton,"LEFT",-4,0) end
     -- Built once, never under combat lockdown (a login or reload in combat waits for the fight to end).
     if not ns.markHolder and not ns.markGateFailed and buttons.mark and not ns.LayoutLockedByCombat() then
@@ -308,19 +321,25 @@ function ns.ApplyUI()
         local gl=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark");ns.groupLayout=gl
         local gx,gy=ns.GroupOrigin(ns.db,ns.known)
         local x,y,scale,ax,ay=ns.GroupGeometry(gx,gy,UIParent:GetWidth(),UIParent:GetHeight(),gl)
+        if p then x,y,scale,ax,ay=p.x,p.y,p.q,p.x/p.q,p.y/p.q;gl.width=140;gl.height=1 end
         ns.groupAppliedX=x;ns.groupAppliedY=y;ns.groupAppliedScale=scale
         group:SetSize(gl.width,gl.height);group:SetScale(scale);group:ClearAllPoints()
         group:SetPoint("CENTER",UIParent,"CENTER",ax,ay)
         for i,k in ipairs(slots) do
             local b=buttons[k];local size=k=="mark" and gl.markSize or gl.size
             local offset=gl.firstOffset+gl.dir*((i-1)*gl.pitch+(k=="mark" and gl.markShift or 0))
+            local oy=0
+            if p then
+                if k=="mark" then offset=p.mark;size=34
+                else offset=p.first+(i-1)*p.pitch;oy=p.burst end
+            end
             if k=="mark" and ns.markHolder then
                 -- Fixed clip geometry inside the holder; the size is its scale.
                 local scale=size/MARK_BASE
                 b.visualSize=MARK_BASE;ns.markHolder:SetScale(scale);ns.markHolder:ClearAllPoints()
                 ns.markHolder:SetPoint("CENTER",group,"CENTER",offset/scale,0)
             else
-                b.visualSize=size;b:SetSize(size,size);b:ClearAllPoints();b:SetPoint("CENTER",group,"CENTER",offset,0)
+                b.visualSize=size;b:SetSize(size,size);b:ClearAllPoints();b:SetPoint("CENTER",group,"CENTER",offset,oy)
             end
         end
     end
@@ -374,12 +393,18 @@ function ns.CreateUI()
         local x,y=root:GetCenter();local px,py=UIParent:GetCenter()
         if x and y and px and py then
             local dx,dy=ns.CenterToParent(x,y,root:GetEffectiveScale(),UIParent:GetEffectiveScale(),px,py)
-            ns.SavePosition(dx,dy+layout.mainOffset*ns.appliedScale)
+            if ns.cue then ns.SavePosition(dx/ns.cue.k,dy/ns.cue.k) else ns.SavePosition(dx,dy+layout.mainOffset*ns.appliedScale) end
             ns.ApplyUI();if ns.RefreshOptions then ns.RefreshOptions() end
         end
     end)
     mainButton=CreateFrame("Button",nil,root);ns.mainButton=mainButton
     mainButton:RegisterForClicks("RightButtonUp");mainButton:SetScript("OnClick",OpenSettings)
+    ns.jointEdges={}
+    for i,side in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
+        local t=mainButton:CreateTexture(nil,"OVERLAY")
+        t:SetColorTexture(1,.82,.38,1);t:SetPoint(side);t:Hide()
+        ns.jointEdges[i]=t
+    end
     trackingIcon=root:CreateTexture(nil,"ARTWORK");ns.trackingIcon=trackingIcon;trackingIcon:Hide()
     local nativeReady=pcall(PrepareTrackingDisplay)
     if not nativeReady then trackingFill=nil end
@@ -418,7 +443,7 @@ function ns.CreateUI()
     group=CreateFrame("Frame","HunterCueForeverBurstGroup",UIParent);ns.burstGroup=group
     group:SetMovable(true);group:SetUserPlaced(false);group:SetClampedToScreen(true);group:RegisterForDrag("LeftButton")
     group:SetScript("OnDragStart",function()
-        if ns.preview and not ns.db.locked and not ns.LayoutLockedByCombat() then ns.groupDragging=true;group:StartMoving() end
+        if ns.preview and not ns.db.locked and not ns.LayoutLockedByCombat() and not ns.cue then ns.groupDragging=true;group:StartMoving() end
     end)
     group:SetScript("OnDragStop",function()
         if not ns.groupDragging then return end

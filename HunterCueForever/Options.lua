@@ -20,7 +20,7 @@ local labels={foodKind={either="敏捷或暴击",agi="仅敏捷",crit="仅暴击
     burstDirection={right="向右展开",left="向左展开"},
 }
 ns.optionEnums=enums
-local layoutFields={prepSize=true,airSize=true,hawkWidth=true,hawkHeight=true,hawkFont=true,swingWidth=true,swingHeight=true,swingFont=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
+local layoutFields={joint=true,jointScale=true,cueSpacing=true,prepSize=true,airSize=true,hawkWidth=true,hawkHeight=true,hawkFont=true,swingWidth=true,swingHeight=true,swingFont=true,trueshotSize=true,trueshotX=true,trueshotY=true,manaSize=true,manaGap=true,trackingSide=true,trackingSize=true,x=true,y=true,mainSize=true,burstSize=true,burstSpacing=true,rowGap=true,locked=true,stingSize=true,stingX=true,stingY=true,burstDirection=true,previewFontSize=true}
 for key in pairs(ns.positionKeys) do layoutFields[key]=true end
 local internalKeys={layoutVersion=true,displayVersion=true,iconLayoutVersion=true,auxiliaryLayoutVersion=true,groupLayoutVersion=true}
 
@@ -48,19 +48,25 @@ function ns.SetOption(key,value)
     if (key=="burstX" or key=="burstY") and ns.db.groupLayoutVersion~=1 then
         ns.db.burstX,ns.db.burstY=ns.GroupOrigin(ns.db,ns.known or {});ns.db.groupLayoutVersion=1
     end
-    ns.db[key]=value;ns.resetArmed=false
+    if key=="joint" then
+        if ns.preview and ns.EndPreview then ns.EndPreview() end
+        if ns.db.joint~=value then ns.SelectJoint(ns.db,value) end
+    else ns.db[key]=value end
+    ns.resetArmed=false
     if key=="targets" and ns.ResetTargets then ns.singleLock=nil;ns.ResetTargets();if ns.ClearRotation then ns.ClearRotation() end end
     if key=="spec" and ns.ResetTracking then ns.ResetTracking() end
     Refresh();return true
 end
 function ns.ResetLayout()
     if Combat() then return false end
+    if ns.db.joint then ns.SelectJoint(ns.db,true);Refresh();return true end
     for _,k in ipairs(ns.layoutKeys) do ns.db[k]=ns.defaults[k] end
     ns.db.auxiliaryLayoutVersion=0;ns.db.groupLayoutVersion=0
     ns.resetArmed=false;Refresh();return true
 end
 function ns.ArrangeSmallIcons()
     if Combat() then return false end
+    if ns.db.joint then return false end
     local slots=ns.ReminderSlots(ns.db,ns.known or {})
     local l=ns.GroupLayout(ns.db,#slots,slots[#slots]=="mark")
     ns.db.burstX=ns.db.x+l.firstOffset
@@ -70,7 +76,9 @@ end
 function ns.ResetAll()
     if not ns.resetArmed or Combat() then return false end
     ns.singleLock=nil;if ns.ClearRotation then ns.ClearRotation() end
+    local unified=ns.db.joint
     ns.db=ns.Settings({});HunterCueForeverDB=ns.db;ns.resetArmed=false
+    if unified then ns.SelectJoint(ns.db,true) end
     if ns.EndPreview then ns.EndPreview() end
     if ns.ResetTracking then ns.ResetTracking() end
     if ns.ResetTargets then ns.ResetTargets() end
@@ -371,7 +379,7 @@ local function buildReminders(pg)
     addSlider(cd,"prepSize","准备图标大小",20,52,"%d px",true)
     addNote(cd,"红框为饰品，金框为消耗品，蓝框为团队增益。鼠标悬停可查看名称。")
     addToggle(cd,"prepCheck","就位确认时在本地聊天栏提醒")
-    addNote(cd,"输入 /hcf buffs 手动检查。战斗图标和脱战图标栏共用位置，在「外观与位置」中拖动预览。")
+    addNote(cd,"输入 /hcf buffs 手动检查。统一布局中，准备栏可独立拖动，风之优雅跟随主技能。独立布局中两者共用位置。")
     addToggle(cd,"checkCarrot","下马后检查棍子上的胡萝卜")
     addToggle(cd,"checkEmpty","检查空饰品栏")
     addToggle(cd,"checkMongoose","猫鼬药剂")
@@ -458,7 +466,7 @@ local function buildLook(pg)
         local b=S.Button(row,text,w,fn)
         if after then b:SetPoint("LEFT",after,"RIGHT",8,0) else b:SetPoint("LEFT",row,"LEFT",12,0) end
         controls[name]=b
-        rule(b,true)
+        rule(b,true,name=="arrange" and function() return not ns.db.joint end or nil)
         return b
     end
     local b=layoutButton("position","解锁并定位",110,function() ns.StartPositioning() end)
@@ -472,19 +480,24 @@ local function buildLook(pg)
     controls.layoutStatus=addNote(cd,"战斗中无法调整布局。",Combat,"GameFontHighlightSmall")
     S.Paint(controls.layoutStatus,C.warn)
     addToggle(cd,"locked","锁定位置",true)
+    addToggle(cd,"joint","使用团本统一布局",true)
+    addNote(cd,"统一布局中，拖动主技能调整职业提示组，准备栏和自动射击条可单独拖动。关闭统一布局可恢复原位置。")
+    local function joint() return ns.db.joint end
+    addSlider(cd,"jointScale","统一布局缩放",70,140,"%d%%",true,joint)
+    addSlider(cd,"cueSpacing","统一布局间距",4,12,"%d",true,joint)
 
     cd=pg.section()
     addSlider(cd,"mainSize","主图标大小",24,160,"%d px",true)
     addSlider(cd,"previewFontSize","等待数字字号",10,48,"%d px",true)
     addSlider(cd,"burstSize","爆发图标大小",12,96,"%d px",true)
-    addSlider(cd,"burstSpacing","爆发栏间距",0,40,"%d px",true)
-    addDropdown(cd,"burstDirection","爆发栏展开方向",true)
+    addSlider(cd,"burstSpacing","爆发栏间距",0,40,"%d px",true,function() return not ns.db.joint end)
+    addDropdown(cd,"burstDirection","爆发栏展开方向",true,function() return not ns.db.joint end)
     addSlider(cd,"stingSize","钉刺图标大小",16,128,"%d px",true)
     addSlider(cd,"trueshotSize","强击光环图标大小",16,128,"%d px",true)
     addSlider(cd,"manaSize","补蓝图标大小",24,72,"%d px",true)
-    addSlider(cd,"manaGap","补蓝图标与主图标间距",0,80,"%d px",true)
+    addSlider(cd,"manaGap","补蓝图标与主图标间距",0,80,"%d px",true,function() return not ns.db.joint end)
     addSlider(cd,"trackingSize","追踪图标大小",16,64,"%d px",true)
-    addDropdown(cd,"trackingSide","追踪图标位置",true)
+    addDropdown(cd,"trackingSide","追踪图标位置",true,function() return not ns.db.joint end)
     addNote(cd,"雄鹰和自动射击计时条的长度、粗细、文字大小在「提醒」页调整。")
 end
 

@@ -273,9 +273,10 @@ function ns.InitPrep()
         local count=math.min(#cells,#entries)
         if count==0 then parent:Hide();return end
         local size=ns.db.prepSize
-        local step=size+4
+        local pad=ns.cue and 3 or 4
+        local step=size+pad
         local rows=math.ceil(count/6)
-        parent:SetSize(math.min(count,6)*step-4,rows*step-4)
+        parent:SetSize(math.min(count,6)*step-pad,rows*step-pad)
         for i,cell in ipairs(cells) do
             local v=entries[i]
             if not v then cell:Hide()
@@ -284,6 +285,7 @@ function ns.InitPrep()
                 local cols=math.min(count-row*6,6)
                 local x=((i-1)%6-(cols-1)/2)*step
                 local y=((rows-1)/2-row)*step
+                if ns.cue and rows==1 then y=(size+2)/2 end
                 if cell.label~=v.text or cell.side~=size or cell.dx~=x or cell.dy~=y or cell.art~=v.key then
                     cell:Hide()
                     cell.label,cell.side,cell.dx,cell.dy,cell.art=v.text,size,x,y,v.key
@@ -312,6 +314,17 @@ function ns.InitPrep()
     local gate,dragging,editing
     local function place(frame)
         local w,h=UIParent:GetWidth(),UIParent:GetHeight()
+        local p=ns.cue
+        frame:SetScale(p and p.q or 1)
+        if p then
+            local mx=(ns.db.prepSize*3+10)*p.q
+            local my=(ns.db.prepSize+2)*p.q -- half of both rows including the gap
+            local left=math.max(mx+12*p.k,math.min(w-mx-12*p.k,ns.db.prepX*p.k))
+            local top=math.max(my+12*p.k,math.min(h-my-12*p.k,ns.db.prepY*p.k+my/2))
+            frame:ClearAllPoints()
+            frame:SetPoint("CENTER",UIParent,"TOPLEFT",left/p.q,-top/p.q)
+            return
+        end
         local x=math.max(0,w/2-math.max(ns.db.airSize/2+12,ns.db.prepSize*3+10))
         local y=math.max(0,h/2-math.max(ns.db.airSize/2+12,ns.db.prepSize+2,ns.db.prepPanel and ns.db.airCombat and ns.db.prepSize/2+ns.db.airSize+22 or 0))
         frame:ClearAllPoints()
@@ -354,6 +367,10 @@ function ns.InitPrep()
             place(anchor)
             previewAir:SetSize(d.airSize,d.airSize)
             if not dragging then place(preview) end
+            air:ClearAllPoints()
+            if ns.cue then
+                air:SetPoint("CENTER",UIParent,"CENTER",(ns.cue.x/ns.cue.q+ns.cue.air)*40/d.airSize,(ns.cue.y/ns.cue.q+ns.cue.top)*40/d.airSize)
+            else air:SetPoint("CENTER",anchor) end
             air:SetScale(d.airSize/40)
         end
         if gate then ns.SetGlow(gate,d.airGlow,40) end
@@ -364,7 +381,8 @@ function ns.InitPrep()
         if show==editing and not force then return end
         editing=show
         previewAir:ClearAllPoints()
-        if ns.db.prepPanel then previewAir:SetPoint("BOTTOM",preview,"TOP",0,12)
+        if ns.cue then previewAir:SetPoint("CENTER",UIParent,"CENTER",ns.cue.x/ns.cue.q+ns.cue.air,ns.cue.y/ns.cue.q+ns.cue.top)
+        elseif ns.db.prepPanel then previewAir:SetPoint("BOTTOM",preview,"TOP",0,12)
         else previewAir:SetPoint("CENTER",preview) end
         previewAir:SetShown(show and ns.db.airCombat)
         if show and ns.db.prepPanel then draw(preview,samples)
@@ -384,6 +402,11 @@ function ns.InitPrep()
             local px,py=UIParent:GetCenter()
             if x and y and px and py then
                 x,y=ns.CenterToParent(x,y,preview:GetEffectiveScale(),UIParent:GetEffectiveScale(),px,py)
+                if ns.cue then
+                    local p=ns.cue
+                    x=(x+UIParent:GetWidth()/2)/p.k
+                    y=(UIParent:GetHeight()/2-y-(ns.db.prepSize+2)*p.q/2)/p.k
+                end
                 ns.db.prepX=math.max(-4000,math.min(4000,x))
                 ns.db.prepY=math.max(-4000,math.min(4000,y))
             end

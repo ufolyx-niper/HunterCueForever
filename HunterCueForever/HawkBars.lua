@@ -58,6 +58,8 @@ local function Geometry()
     local mx = math.max(0, (UIParent:GetWidth() - w) / 2)
     local my = math.max(0, (UIParent:GetHeight() - root:GetHeight()) / 2)
     root:ClearAllPoints()
+    if ns.cue then ns.CuePlace(root,ns.cue.hawkX,ns.cue.hawkY-root:GetHeight()/2);return end
+    root:SetScale(1)
     root:SetPoint("CENTER", UIParent, "CENTER", math.max(-mx, math.min(mx, ns.db.hawkX)), math.max(-my, math.min(my, ns.db.hawkY)))
 end
 local function Paint(row, left, span, waiting)
@@ -101,6 +103,7 @@ function ns.StopHawkDrag(save)
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
 root:SetScript("OnDragStart", function()
+    if ns.cue then return end
     if ns.preview and not ns.db.locked and not ns.LayoutLockedByCombat() then dragging = true;root:StartMoving() end
 end)
 root:SetScript("OnDragStop", function() ns.StopHawkDrag(true) end)

@@ -1283,7 +1283,10 @@ local function Event(_,event,...)
         local ok,_,_,_,interface=pcall(GetBuildInfo)
         interface=ns.Clean(interface)
         if not ok or class~="HUNTER" or type(interface)~="number" or interface<16000 or interface>=20000 then return end
-        ns.db=ns.Settings(HunterCueForeverDB);HunterCueForeverDB=ns.db
+        local saved=HunterCueForeverDB
+        ns.db=ns.Settings(saved)
+        if type(saved)~="table" or next(saved)==nil or saved.applyJoint260==true then ns.SelectJoint(ns.db,true) end
+        HunterCueForeverDB=ns.db
         ns.ResetHawks(nil)
         if ns.HawkTracker then ns.hawkState=ns.HawkTracker.Restore(HunterCueHawkState,Now(),Num(Call(GetServerTime))) or ns.hawkState end
         ns.hawks=ns.hawkState and ns.hawkState.records or {};ns.ScanSpells();ns.ReadHawkSlots(nil,true)
@@ -1362,6 +1365,7 @@ local function Event(_,event,...)
     elseif event=="ACTIVE_TALENT_GROUP_CHANGED" or event=="PLAYER_TALENT_UPDATE" then ns.ScanSpells(true)
     elseif event=="SPELLS_CHANGED" or event=="PLAYER_TALENT_UPDATE" or event=="CHARACTER_POINTS_CHANGED"
         or (event=="PLAYER_REGEN_ENABLED" and ns.scanPending) then ns.ScanSpells() end
+    if event=="PLAYER_REGEN_ENABLED" and ns.db.joint and ns.ApplyUI then ns.ApplyUI() end
     if event=="PLAYER_REGEN_ENABLED" and ns.RefreshOptions then ns.RefreshOptions() end
 end
 events:SetScript("OnEvent",function(...)

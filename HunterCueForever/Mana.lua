@@ -75,6 +75,17 @@ local function Create()
     driver.since=0;ns.manaDriver=driver
 end
 local function Layout(db,preview)
+    if ns.cue then
+        if anchor.cueLayout==ns.cue and anchor.cuePreview==preview then return end
+        anchor.cueLayout=ns.cue;anchor.cuePreview=preview
+        anchor:SetSize(db.manaSize,db.manaSize);anchor:ClearAllPoints()
+        anchor:SetScale(ns.cue.q)
+        anchor:SetPoint("CENTER",ns.mainButton,"CENTER",ns.cue.mana,ns.cue.top)
+        anchor.size=nil;anchor:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
+        return
+    end
+    anchor.cueLayout=nil
+    anchor:SetScale(1)
     local dy=ns.appliedY or db.y
     local below=dy+(db.mainSize/2+db.manaGap+db.manaSize)*(ns.appliedScale or 1)>UIParent:GetHeight()/2
     local gap=(ns.shownDistance or (preview and db.rangeAlert)) and ns.rangeManaGap or db.manaGap

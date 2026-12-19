@@ -155,7 +155,15 @@ local function Geometry()
     local mx = math.max(0, (UIParent:GetWidth() - w) / 2)
     local my = math.max(0, (UIParent:GetHeight() - root:GetHeight()) / 2)
     root:ClearAllPoints()
+    root:SetScale(ns.cue and ns.cue.q or 1)
+    if ns.cue then
+        local p=ns.cue
+        mx=math.max(0,(UIParent:GetWidth()/2-12*p.k)/p.q-w/2)
+        my=math.max(0,(UIParent:GetHeight()/2-12*p.k)/p.q-root:GetHeight()/2)
+        root:SetPoint("CENTER",UIParent,"CENTER",math.max(-mx,math.min(mx,ns.db.swingX*p.k/p.q)),math.max(-my,math.min(my,ns.db.swingY*p.k/p.q)))
+    else
     root:SetPoint("CENTER", UIParent, "CENTER", math.max(-mx, math.min(mx, ns.db.swingX)), math.max(-my, math.min(my, ns.db.swingY)))
+    end
 end
 local function Paint(phase, fill, left, mark)
     local cue = ns.db.swingStill
@@ -233,6 +241,7 @@ function ns.StopSwingDrag(save)
         local x, y = root:GetCenter();local px, py = UIParent:GetCenter()
         if x and y and px and py then
             x, y = ns.CenterToParent(x, y, root:GetEffectiveScale(), UIParent:GetEffectiveScale(), px, py)
+            if ns.cue then x,y=x/ns.cue.k,y/ns.cue.k end
             ns.db.swingX = math.max(-4000, math.min(4000, x));ns.db.swingY = math.max(-4000, math.min(4000, y))
         end
     end

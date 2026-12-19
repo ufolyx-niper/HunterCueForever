@@ -5,6 +5,13 @@
 -- decided by the game's own aura container (the same mechanism as the sting
 -- monitor): the addon never reads the player's buffs.
 local _, ns = ...
+function ns.KnowsTrueshot()
+    for _,id in ipairs(ns.trueshotRanks) do
+        local ok,v=pcall(IsPlayerSpell,id)
+        if ok and ns.Clean(v)==true then return true end
+    end
+    return false
+end
 function ns.BuildMissingAura(root, key, ids, ICON_SIZE, GLOW_PAD)
     local ask
     -- One invisible element: 1 px wide while the aura is missing, the full
@@ -40,7 +47,7 @@ local ICON_SIZE = 44
 local GLOW_PAD = 10
 local SPELL_ICON = "Interface\\Icons\\Ability_TrueShot"
 -- Ranks from WoWSims Forever 5bb3c72 sim/hunter/spell_data_auto_gen.go.
-local RANKS = {1299346, 1299348, 19506, 20905, 20906}
+local RANKS = ns.trueshotRanks
 local RANK_SET = {}
 for _, id in ipairs(RANKS) do RANK_SET[id] = true end
 local LAYOUT_TEMPLATE = "DisableUntrustedLayoutScriptsTemplate"
@@ -66,6 +73,8 @@ local function NewIcon(parent)
     return icon
 end
 local function Place(frame)
+    if ns.cue then ns.CuePlace(frame,ns.cue.trueshot,ns.cue.burst);return end
+    frame:SetScale(1)
     local size = ns.db.trueshotSize * 1.4
     local mx = math.max(0, (UIParent:GetWidth() - size) / 2)
     local my = math.max(0, (UIParent:GetHeight() - size) / 2)
@@ -86,13 +95,7 @@ local function Build()
     ns.CreateGlow(ask, ICON_SIZE)
 end
 
-local function Known()
-    for _, id in ipairs(RANKS) do
-        local ok, yes = pcall(IsPlayerSpell, id)
-        if ok and not IsSecret(yes) and yes == true then return true end
-    end
-    return false
-end
+local Known=ns.KnowsTrueshot
 local function Refresh()
     local dead = UnitIsDeadOrGhost("player")
     local okRest, resting = pcall(IsResting)
@@ -102,7 +105,7 @@ local function Refresh()
 end
 function ns.UpdateTrueshotPreview()
     local editing = ns.preview == true and not ns.LayoutLockedByCombat()
-    local on = editing and ns.db.trueshotReminder
+    local on = editing and ns.db.trueshotReminder and (not ns.cue or known==true)
     preview:SetShown(on)
     ns.SetGlow(preview, on, ns.db.trueshotSize)
     preview:EnableMouse(editing and not ns.db.locked)
@@ -125,6 +128,7 @@ function ns.StopTrueshotDrag(save)
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
 preview:SetScript("OnDragStart", function()
+    if ns.cue then return end
     if ns.preview and not ns.db.locked and not ns.LayoutLockedByCombat() then dragging = true;preview:StartMoving() end
 end)
 preview:SetScript("OnDragStop", function() ns.StopTrueshotDrag(true) end)

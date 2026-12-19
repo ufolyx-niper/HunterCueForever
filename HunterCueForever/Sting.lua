@@ -145,6 +145,8 @@ local function CheckLegacy()
     end
 end
 local function Place(frame)
+    if ns.cue then ns.CuePlace(frame,ns.cue.sting,0);return end
+    frame:SetScale(1)
     local size=ns.db.stingSize*1.4 -- Reserve glow overhang even when disabled; toggles do not nudge the anchor.
     local mx=math.max(0,(UIParent:GetWidth()-size)/2)
     local my=math.max(0,(UIParent:GetHeight()-size)/2)
@@ -175,6 +177,7 @@ function ns.StopStingDrag(save)
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
 preview:SetScript("OnDragStart",function()
+    if ns.cue then return end
     if ns.preview and not ns.db.locked and not ns.LayoutLockedByCombat() then dragging=true;preview:StartMoving() end
 end)
 preview:SetScript("OnDragStop",function() ns.StopStingDrag(true) end)
