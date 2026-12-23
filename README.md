@@ -1,4 +1,31 @@
-# HunterCue Forever 2.8.0
+# HunterCue Forever
+
+[English](#english) · [简体中文](#简体中文)
+
+**WoW Forever**
+
+## English
+
+HunterCue Forever has been superseded by Forever Class Cue. We recommend installing Forever Class Cue for Hunter ability cues. It also supports Shaman, Paladin and Druid.
+
+Disable HunterCue Forever when you use Forever Class Cue so you do not see duplicate cues. Type `/fcc` outside combat to open the new addon's settings. The main settings are in Simplified Chinese.
+
+[Download Forever Class Cue · 下载新版](https://www.curseforge.com/wow/addons/forever-class-cue)
+
+## 简体中文
+
+HunterCue Forever 已由 Forever Class Cue 接替。建议猎人玩家下载安装 Forever Class Cue。
+
+使用新插件时，请停用 HunterCue Forever，避免重复提示。脱战后输入 `/fcc` 打开简体中文设置。
+
+[WowUp Hub](https://wowup.io/addons/2798061) · [GitHub](https://github.com/ufolyx-niper/ForeverClassCue/releases/latest)
+
+[Release history · 版本记录](https://github.com/ufolyx-niper/HunterCueForever/releases) · [Report an issue · 问题反馈](https://github.com/ufolyx-niper/HunterCueForever/issues)
+
+<details>
+<summary>Original HunterCue Forever instructions · 原版使用说明</summary>
+
+### HunterCue Forever 2.8.0
 
 HunterCue Forever 为猎人提示下一次出手应施放的技能，支持射击、兽王和生存。适用于 WoW Forever 客户端（Interface 16001）。
 
@@ -234,3 +261,5 @@ https://foreverdb.net/item/12662-demonic-rune
 https://foreverdb.net/item/20520-dark-rune
 
 组合发行版遵循 GPL-2.0-only。来源及许可见安装目录内的 THIRD_PARTY.txt 和 LICENSE 文件。
+
+</details>
